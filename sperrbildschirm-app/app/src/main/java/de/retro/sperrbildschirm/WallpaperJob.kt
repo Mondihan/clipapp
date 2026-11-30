@@ -175,28 +175,60 @@ object WallpaperJob {
             ?: throw IOException("Clipart nicht lesbar: ${nameOf(label)}")
     }
 
-    /** Schneidet transparente Ränder ab, damit das Motiv den Rahmen füllt. */
+    private fun similar(a: Int, b: Int): Boolean {
+        val d = Math.abs(((a shr 16) and 255) - ((b shr 16) and 255)) +
+            Math.abs(((a shr 8) and 255) - ((b shr 8) and 255)) +
+            Math.abs((a and 255) - (b and 255))
+        return d < 60
+    }
+
+    /** Schneidet transparente oder einfarbige Ränder ab, damit der Rahmen eng um das Motiv liegt. */
     private fun trim(b: Bitmap): Bitmap {
-        if (!b.hasAlpha()) return b
         val w = b.width
         val h = b.height
+        if (w < 8 || h < 8) return b
         val px = IntArray(w * h)
         b.getPixels(px, 0, w, 0, 0, w, h)
-        var minX = w
-        var minY = h
-        var maxX = -1
-        var maxY = -1
+
+        // Hintergrundfarbe: stimmen mindestens drei Ecken überein, gilt diese Farbe als Hintergrund
+        val corners = intArrayOf(px[0], px[w - 1], px[(h - 1) * w], px[w * h - 1])
+        var bg: Int? = null
+        if ((corners[0] ushr 24) > 200) {
+            val same = corners.count { (it ushr 24) > 200 && similar(it, corners[0]) }
+            if (same >= 3) bg = corners[0]
+        }
+
+        val rows = IntArray(h)
+        val cols = IntArray(w)
         for (y in 0 until h) {
             for (x in 0 until w) {
-                if ((px[y * w + x] ushr 24) > 8) {
-                    if (x < minX) minX = x
-                    if (x > maxX) maxX = x
-                    if (y < minY) minY = y
-                    if (y > maxY) maxY = y
+                val p = px[y * w + x]
+                val isBg = (p ushr 24) <= 8 || (bg != null && similar(p, bg))
+                if (!isBg) {
+                    rows[y]++
+                    cols[x]++
                 }
             }
         }
-        if (maxX < 0) return b
-        return Bitmap.createBitmap(b, minX, minY, maxX - minX + 1, maxY - minY + 1)
+        val minRow = maxOf(2, w / 400)
+        val minCol = maxOf(2, h / 400)
+        var y0 = 0
+        while (y0 < h && rows[y0] < minRow) y0++
+        var y1 = h - 1
+        while (y1 > y0 && rows[y1] < minRow) y1--
+        var x0 = 0
+        while (x0 < w && cols[x0] < minCol) x0++
+        var x1 = w - 1
+        while (x1 > x0 && cols[x1] < minCol) x1--
+        if (x1 <= x0 || y1 <= y0) return b
+        if ((x1 - x0 + 1).toLong() * (y1 - y0 + 1) < w.toLong() * h / 50) return b
+
+        val mx = maxOf(2, (x1 - x0) / 50)
+        val my = maxOf(2, (y1 - y0) / 50)
+        x0 = maxOf(0, x0 - mx)
+        y0 = maxOf(0, y0 - my)
+        x1 = minOf(w - 1, x1 + mx)
+        y1 = minOf(h - 1, y1 + my)
+        return Bitmap.createBitmap(b, x0, y0, x1 - x0 + 1, y1 - y0 + 1)
     }
 }

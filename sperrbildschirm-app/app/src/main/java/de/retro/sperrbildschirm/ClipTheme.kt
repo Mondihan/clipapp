@@ -105,9 +105,9 @@ class ClipTheme(
 
                 var b2 = -1
                 for (i in 0 until BINS) {
-                    if (i == b1 || wSum[i] < wSum[b1] * 0.15f) continue
+                    if (i == b1 || wSum[i] < wSum[b1] * 0.05f) continue
                     val dh = abs(hues[i] - h1)
-                    if (min(dh, 360f - dh) < 50f) continue
+                    if (min(dh, 360f - dh) < 20f) continue
                     if (b2 < 0 || wSum[i] > wSum[b2]) b2 = i
                 }
                 return if (b2 >= 0) {

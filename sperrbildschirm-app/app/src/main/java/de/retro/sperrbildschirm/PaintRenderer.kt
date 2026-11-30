@@ -371,6 +371,91 @@ class PaintRenderer(
         return y + th + 2f * boxPad + areaH * 0.035f
     }
 
+    /** Teilt den Schriftnamen an einer passenden Stelle in zwei möglichst gleich lange Zeilen. */
+    private fun splitName(s: String): Pair<String, String> {
+        val n = s.length
+        if (n < 2) return Pair(s, " ")
+        var bestEnd = n / 2
+        var bestStart = n / 2
+        var bestD = Int.MAX_VALUE
+        for (i in 1 until n) {
+            val prev = s[i - 1]
+            val cur = s[i]
+            var end = -1
+            var start = -1
+            if (prev == '-') {
+                end = i; start = i
+            } else if (cur == ' ' || cur == '_') {
+                end = i; start = i + 1
+            } else if (prev.isLowerCase() && cur.isUpperCase()) {
+                end = i; start = i
+            } else if (prev.isLetter() != cur.isLetter() && (prev.isDigit() || cur.isDigit())) {
+                end = i; start = i
+            }
+            if (end <= 0 || start >= n) continue
+            val d = Math.abs(end - (n - start))
+            if (d < bestD) {
+                bestD = d; bestEnd = end; bestStart = start
+            }
+        }
+        return Pair(s.substring(0, bestEnd).trim(), s.substring(bestStart).trim())
+    }
+
+    /** Zweizeiliges Textfeld mit gemeinsamem Auswahlrahmen; gibt die untere Kante zurück. */
+    private fun textBlock2(
+        l1: String, l2: String, tf: Typeface, fill: Int, y: Float,
+        areaX0: Float, areaW: Float, areaH: Float,
+        wRatio: Float, hRatio: Float, boxPad: Float
+    ): Float {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.typeface = tf
+        val maxW = areaW * wRatio
+        val maxH = areaH * hRatio
+        val r1 = Rect()
+        val r2 = Rect()
+        val both = Rect()
+        val joined = l1 + l2
+        var lo = 8
+        var hi = 1400
+        var best = 8
+        while (lo <= hi) {
+            val mid = (lo + hi) / 2
+            p.textSize = mid.toFloat()
+            p.getTextBounds(l1, 0, l1.length, r1)
+            p.getTextBounds(l2, 0, l2.length, r2)
+            p.getTextBounds(joined, 0, joined.length, both)
+            val w = max(r1.width(), r2.width()).toFloat()
+            val h = both.height() + mid * 1.15f
+            if (w <= maxW && h <= maxH) {
+                best = mid
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        p.textSize = best.toFloat()
+        p.getTextBounds(l1, 0, l1.length, r1)
+        p.getTextBounds(l2, 0, l2.length, r2)
+        p.getTextBounds(joined, 0, joined.length, both)
+
+        val gap = best * 1.15f
+        val tw = max(r1.width(), r2.width()).toFloat()
+        val th = both.height() + gap
+        val x = areaX0 + (areaW - tw) / 2f
+
+        textP.typeface = tf
+        textP.textSize = best.toFloat()
+        textP.textAlign = Paint.Align.LEFT
+        textP.style = Paint.Style.FILL
+        textP.color = fill
+        val base1 = y - both.top
+        cv.drawText(l1, areaX0 + (areaW - r1.width()) / 2f - r1.left, base1, textP)
+        cv.drawText(l2, areaX0 + (areaW - r2.width()) / 2f - r2.left, base1 + gap, textP)
+
+        selection(x - boxPad, y - boxPad, x + tw + boxPad, y + th + boxPad)
+        return y + th + 2f * boxPad + areaH * 0.035f
+    }
+
     // ------------------------------------------------------------ Hintergrund: Himmel, Wolken, grüner Hügel
     private fun cloud(cx: Float, cy: Float, r: Float, p: Paint) {
         val parts = arrayOf(
@@ -385,9 +470,9 @@ class PaintRenderer(
 
     /** Foto als Hintergrund über dem Fenster: Himmel und Hügelkante füllen den Streifen bis zur Fensterkante. */
     private fun photo(b: Bitmap) {
-        cv.drawColor(c(70, 150, 36))
-        // nur der Himmel mit den Wolken (oberes Drittel bis Hälfte), rechts, wo die großen Wolken sind
-        val srcH = b.height * 0.50f
+        cv.drawColor(FACE)
+        // nur der Himmel mit den Wolken (oberes Drittel), rechts, wo die großen Wolken sind
+        val srcH = b.height * 0.36f
         val srcW = min(b.width.toFloat(), srcH * bw.toFloat() / max(1f, winTop))
         val srcLeft = b.width - srcW
         cv.drawBitmap(
@@ -573,7 +658,8 @@ class PaintRenderer(
         val boxPad = S(26)
         var y = canvasR.top + hc * 0.03f + boxPad
 
-        y = textBlock(label, tf, theme.text1, y, canvasR.left, wc, hc, 0.80f, 0.12f, boxPad)
+        val (line1, line2) = splitName(label)
+        y = textBlock2(line1, line2, tf, theme.text1, y, canvasR.left, wc, hc, 0.86f, 0.20f, boxPad)
 
         val availH = canvasR.bottom - hc * 0.03f - boxPad - y
         val availW = wc * 0.78f
