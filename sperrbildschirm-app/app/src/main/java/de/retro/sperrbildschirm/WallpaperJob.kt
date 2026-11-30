@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
 import java.io.File
@@ -63,28 +62,24 @@ object WallpaperJob {
         work.deleteRecursively()
         work.mkdirs()
 
-        // Schrift: erste der gewürfelten, die Wochentag und Datum darstellen kann
+        // Schrift: erste der gewürfelten, die sich laden lässt (auch Symbol-Schriften sind erlaubt)
         Prefs.put(ctx, "status", "Lade Schrift …")
         var typeface: Typeface? = null
         var fontName = ""
-        val probe = Paint()
+        var lastError = ""
         for (url in fonts.shuffled(rnd).take(12)) {
             try {
                 val ext = url.substringAfterLast('.', "ttf").lowercase()
                 val f = File(work, "font_${System.nanoTime()}.$ext")
                 client.download(url, f)
-                val tf = Typeface.createFromFile(f)
-                probe.typeface = tf
-                if (probe.hasGlyph(weekday) && probe.hasGlyph(dateStr)) {
-                    typeface = tf
-                    fontName = nameOf(url)
-                    break
-                }
+                typeface = Typeface.createFromFile(f)
+                fontName = nameOf(url)
+                break
             } catch (e: Exception) {
-                // nächste Schrift versuchen
+                lastError = "${nameOf(url)}: ${e.message ?: e.javaClass.simpleName}"
             }
         }
-        if (typeface == null) throw IOException("Keine brauchbare Schrift gefunden. Sind es gültige .ttf/.otf-Dateien?")
+        if (typeface == null) throw IOException("Keine Schrift ladbar. Letzter Grund: $lastError")
 
         // Clipart
         Prefs.put(ctx, "status", "Lade Clipart …")
