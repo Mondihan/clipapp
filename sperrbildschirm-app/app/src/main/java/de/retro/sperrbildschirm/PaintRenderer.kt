@@ -364,7 +364,7 @@ class PaintRenderer(
     }
 
     // ------------------------------------------------------------ Hauptzeichnung
-    fun render(weekday: String, dateStr: String, tf: Typeface, clip: Bitmap): Bitmap {
+    fun render(label: String, tf: Typeface, clip: Bitmap): Bitmap {
         cv.drawColor(DESKTOP)
         cv.save()
         cv.translate(offX, offY)
@@ -494,8 +494,7 @@ class PaintRenderer(
         val boxPad = S(26)
         var y = max(canvasR.top + hc * 0.035f, H * top) + boxPad
 
-        y = textBlock(weekday, tf, theme.text1, y, canvasR.left, wc, hc, 0.78f, 0.12f, boxPad)
-        y = textBlock(dateStr, tf, theme.text2, y, canvasR.left, wc, hc, 0.60f, 0.075f, boxPad)
+        y = textBlock(label, tf, theme.text1, y, canvasR.left, wc, hc, 0.80f, 0.12f, boxPad)
 
         val availH = canvasR.bottom - hc * 0.03f - boxPad - y
         val availW = wc * 0.78f

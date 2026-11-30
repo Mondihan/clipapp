@@ -105,7 +105,7 @@ object WallpaperJob {
         val view = RectF(inset, inset, 1f - inset, 1f - inset)
 
         Prefs.put(ctx, "status", "Zeichne Bild …")
-        val bmp = PaintRenderer(w, h, view, 0.24f, theme).render(weekday, dateStr, typeface, clip)
+        val bmp = PaintRenderer(w, h, view, 0.24f, theme).render(fontName.substringBeforeLast('.'), typeface, clip)
 
         // Das ganze Bild soll sichtbar sein: Ausschnitt ausdrücklich auf das komplette Bild setzen
         val wm = WallpaperManager.getInstance(ctx)

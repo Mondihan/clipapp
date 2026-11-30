@@ -44,12 +44,12 @@ class ClipTheme(
 
         private fun build(h1: Float, s1: Float, v1: Float, h2: Float, s2: Float, v2: Float): ClipTheme {
             return ClipTheme(
-                desktop = hsv(h1, 0.60f, 0.26f),
-                face = hsv(h1, 0.20f, 0.90f),
-                hi = hsv(h1, 0.05f, 0.98f),
-                lo = hsv(h1, 0.38f, 0.52f),
-                title = legible(h1, 0.72f, 0.60f, 0.16f),
-                track = hsv(h1, 0.10f, 0.94f),
+                desktop = hsv(h2, 0.60f, 0.26f),
+                face = hsv(h2, 0.20f, 0.90f),
+                hi = hsv(h2, 0.05f, 0.98f),
+                lo = hsv(h2, 0.38f, 0.52f),
+                title = legible(h2, 0.72f, 0.60f, 0.16f),
+                track = hsv(h2, 0.10f, 0.94f),
                 text1 = legible(h1, max(0.65f, s1), max(0.60f, v1), 0.42f),
                 text2 = legible(h2, max(0.65f, s2), max(0.60f, v2), 0.42f)
             )
