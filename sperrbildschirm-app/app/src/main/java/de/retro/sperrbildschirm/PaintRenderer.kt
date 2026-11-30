@@ -386,13 +386,13 @@ class PaintRenderer(
     /** Foto als Hintergrund über dem Fenster: Himmel und Hügelkante füllen den Streifen bis zur Fensterkante. */
     private fun photo(b: Bitmap) {
         cv.drawColor(c(70, 150, 36))
-        val srcW = b.width.toFloat()
-        val srcH = min(b.height.toFloat(), srcW * winTop / bw.toFloat())
-        val bottom = min(b.height.toFloat(), b.height * 0.72f)
-        val srcTop = max(0f, bottom - srcH)
+        // nur der Himmel mit den Wolken (oberes Drittel bis Hälfte), rechts, wo die großen Wolken sind
+        val srcH = b.height * 0.50f
+        val srcW = min(b.width.toFloat(), srcH * bw.toFloat() / max(1f, winTop))
+        val srcLeft = b.width - srcW
         cv.drawBitmap(
             b,
-            Rect(0, srcTop.toInt(), b.width, min(b.height, (srcTop + srcH).toInt())),
+            Rect(srcLeft.toInt(), 0, b.width, srcH.toInt()),
             RectF(0f, 0f, bw.toFloat(), winTop + 2f),
             imgP
         )
@@ -434,7 +434,7 @@ class PaintRenderer(
     }
 
     // ------------------------------------------------------------ Hauptzeichnung
-    fun render(label: String, tf: Typeface, clip: Bitmap, backdrop: Bitmap?): Bitmap {
+    fun render(label: String, clipName: String, tf: Typeface, clip: Bitmap, backdrop: Bitmap?): Bitmap {
         if (backdrop != null) photo(backdrop) else scenery()
         cv.save()
         cv.translate(offX, offY)
@@ -459,7 +459,16 @@ class PaintRenderer(
         outline(ix, iy, ix + isz, iy + isz, BLACK, max(1f, S(2)))
         line(ix + S(10), iy + isz - S(8), ix + isz - S(8), iy + S(8), c(255, 150, 60), S(7))
         oval(ix + S(7), iy + isz - S(15), ix + S(19), iy + isz - S(3), TITLE, null, 1f)
-        text("Unbenannt - Paint", tx0 + S(70), (ty0 + ty1) / 2f, S(38), true, WHITE)
+        var name = clipName
+        var title = "$name - Paint"
+        textP.typeface = sansBold
+        textP.textSize = S(38)
+        val maxTitleW = (tx1 - tx0) - S(70) - S(210)
+        while (textP.measureText(title) > maxTitleW && name.length > 3) {
+            name = name.dropLast(1)
+            title = "$name… - Paint"
+        }
+        text(title, tx0 + S(70), (ty0 + ty1) / 2f, S(38), true, WHITE)
 
         val bw = S(52)
         val bh = S(44)
