@@ -11,6 +11,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sperrbildschirm-app
     steps:
       - uses: actions/checkout@v4
 
@@ -18,8 +21,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-
-      - uses: android-actions/setup-android@v3
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -32,11 +33,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: sperrbildschirm-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: sperrbildschirm-app/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Release mit der APK veröffentlichen
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           name: Build ${{ github.run_number }}
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: sperrbildschirm-app/app/build/outputs/apk/debug/app-debug.apk
