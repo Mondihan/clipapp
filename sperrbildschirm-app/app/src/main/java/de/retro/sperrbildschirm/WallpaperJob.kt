@@ -1,0 +1,163 @@
+package de.retro.sperrbildschirm
+
+import android.app.WallpaperManager
+import android.content.Context
+import android.content.res.Resources
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.net.Uri
+import java.io.File
+import java.io.IOException
+import java.time.LocalDate
+import kotlin.random.Random
+
+/** Holt eine Schrift und ein Clipart vom Server, zeichnet das Bild und setzt es als Sperrbildschirm. */
+object WallpaperJob {
+
+    private val FONT_EXT = setOf("ttf", "otf")
+    private val IMG_EXT = setOf("png", "jpg", "jpeg", "gif", "bmp", "webp")
+    private val WEEKDAYS = arrayOf("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
+    private val MONTHS = arrayOf(
+        "Januar", "Februar", "März", "April", "Mai", "Juni",
+        "Juli", "August", "September", "Oktober", "November", "Dezember"
+    )
+
+    /** Schreibt Leerzeichen als %20 und hängt am Ende einen Schrägstrich an. */
+    fun normUrl(s: String): String {
+        val t = s.trim().replace(" ", "%20")
+        return if (t.endsWith("/")) t else "$t/"
+    }
+
+    /**
+     * @param force  Dateilisten neu laden und auch dann neu zeichnen, wenn heute schon gezeichnet wurde
+     * @param reroll anderes Ergebnis als der Tageszufall (nur für den Knopf "Neu würfeln")
+     */
+    fun run(ctx: Context, force: Boolean, reroll: Boolean): String {
+        val today = LocalDate.now()
+        if (!force && !reroll && Prefs.getLong(ctx, "lastDay") == today.toEpochDay()) {
+            return Prefs.get(ctx, "status")
+        }
+
+        val fontsUrl = Prefs.get(ctx, "fontsUrl")
+        val clipUrl = Prefs.get(ctx, "clipUrl")
+        val user = Prefs.get(ctx, "user")
+        val pass = Prefs.get(ctx, "pass")
+        if (fontsUrl.isBlank() || clipUrl.isBlank() || user.isBlank() || pass.isBlank()) {
+            throw IllegalStateException("Bitte zuerst die Server-Daten eintragen.")
+        }
+
+        Prefs.put(ctx, "status", "Lade Dateiliste vom Server …")
+        val client = NextcloudClient(user, pass)
+        val fonts = cachedList(ctx, client, "fonts", fontsUrl, FONT_EXT, force || reroll)
+        val clips = cachedList(ctx, client, "clips", clipUrl, IMG_EXT, force || reroll)
+        if (fonts.isEmpty()) throw IOException("Im Schriften-Ordner wurden keine .ttf/.otf-Dateien gefunden.")
+        if (clips.isEmpty()) throw IOException("Im Clipart-Ordner wurden keine Bilder gefunden.")
+
+        val rnd = if (reroll) Random(System.nanoTime()) else Random(today.toEpochDay())
+        val weekday = WEEKDAYS[today.dayOfWeek.value - 1]
+        val dateStr = "${today.dayOfMonth}. ${MONTHS[today.monthValue - 1]}"
+
+        val work = File(ctx.cacheDir, "work")
+        work.deleteRecursively()
+        work.mkdirs()
+
+        // Schrift: erste der gewürfelten, die Wochentag und Datum darstellen kann
+        Prefs.put(ctx, "status", "Lade Schrift …")
+        var typeface: Typeface? = null
+        var fontName = ""
+        val probe = Paint()
+        for (url in fonts.shuffled(rnd).take(12)) {
+            try {
+                val ext = url.substringAfterLast('.', "ttf").lowercase()
+                val f = File(work, "font_${System.nanoTime()}.$ext")
+                client.download(url, f)
+                val tf = Typeface.createFromFile(f)
+                probe.typeface = tf
+                if (probe.hasGlyph(weekday) && probe.hasGlyph(dateStr)) {
+                    typeface = tf
+                    fontName = nameOf(url)
+                    break
+                }
+            } catch (e: Exception) {
+                // nächste Schrift versuchen
+            }
+        }
+        if (typeface == null) throw IOException("Keine brauchbare Schrift gefunden. Sind es gültige .ttf/.otf-Dateien?")
+
+        // Clipart
+        Prefs.put(ctx, "status", "Lade Clipart …")
+        val clipUrlPick = clips.random(rnd)
+        val clipFile = File(work, "clip.${clipUrlPick.substringAfterLast('.', "png").lowercase()}")
+        client.download(clipUrlPick, clipFile)
+        val clip = trim(loadBitmap(clipFile, clipUrlPick))
+
+        val fills = PaintRenderer.TEXT_FILLS.shuffled(rnd).take(2)
+
+        // Bildgröße = Bildschirmgröße (Hochformat)
+        val dm = Resources.getSystem().displayMetrics
+        val w = minOf(dm.widthPixels, dm.heightPixels)
+        val h = maxOf(dm.widthPixels, dm.heightPixels)
+        Prefs.put(ctx, "status", "Zeichne Bild …")
+        val bmp = PaintRenderer(w, h, 0.24f).render(weekday, dateStr, typeface, clip, fills)
+
+        WallpaperManager.getInstance(ctx).setBitmap(bmp, null, true, WallpaperManager.FLAG_LOCK)
+
+        work.deleteRecursively()
+        Prefs.putLong(ctx, "lastDay", today.toEpochDay())
+        return "Fertig: $weekday, $dateStr – Schrift: $fontName, Clipart: ${nameOf(clipUrlPick)}"
+    }
+
+    private fun nameOf(url: String): String = Uri.decode(url.substringAfterLast('/'))
+
+    private fun cachedList(
+        ctx: Context, client: NextcloudClient, name: String,
+        rootUrl: String, exts: Set<String>, refresh: Boolean
+    ): List<String> {
+        val f = File(ctx.filesDir, "$name.txt")
+        val fresh = f.exists() && System.currentTimeMillis() - f.lastModified() < 7L * 24 * 3600 * 1000
+        if (!refresh && fresh) {
+            val cached = f.readLines().filter { it.isNotBlank() }
+            if (cached.isNotEmpty()) return cached
+        }
+        val list = client.listRecursive(rootUrl, exts)
+        f.writeText(list.joinToString("\n"))
+        return list
+    }
+
+    private fun loadBitmap(file: File, label: String): Bitmap {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > 2000 || bounds.outHeight / sample > 2000) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        return BitmapFactory.decodeFile(file.path, opts)
+            ?: throw IOException("Clipart nicht lesbar: ${nameOf(label)}")
+    }
+
+    /** Schneidet transparente Ränder ab, damit das Motiv den Rahmen füllt. */
+    private fun trim(b: Bitmap): Bitmap {
+        if (!b.hasAlpha()) return b
+        val w = b.width
+        val h = b.height
+        val px = IntArray(w * h)
+        b.getPixels(px, 0, w, 0, 0, w, h)
+        var minX = w
+        var minY = h
+        var maxX = -1
+        var maxY = -1
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                if ((px[y * w + x] ushr 24) > 8) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+        if (maxX < 0) return b
+        return Bitmap.createBitmap(b, minX, minY, maxX - minX + 1, maxY - minY + 1)
+    }
+}

@@ -1,0 +1,100 @@
+package de.retro.sperrbildschirm
+
+import okhttp3.Credentials
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.w3c.dom.Element
+import java.io.File
+import java.io.IOException
+import java.io.StringReader
+import java.net.URI
+import java.util.concurrent.TimeUnit
+import javax.xml.parsers.DocumentBuilderFactory
+import org.xml.sax.InputSource
+
+/** Minimaler WebDAV-Client für Nextcloud: Ordner auflisten und Dateien laden. */
+class NextcloudClient(user: String, pass: String) {
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .build()
+
+    private val auth = Credentials.basic(user, pass)
+
+    data class Entry(val url: String, val isDir: Boolean)
+
+    /** Listet genau eine Ordnerebene auf. */
+    fun list(folderUrl: String): List<Entry> {
+        val body = """<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"""
+            .toRequestBody("application/xml".toMediaType())
+        val req = Request.Builder()
+            .url(folderUrl)
+            .method("PROPFIND", body)
+            .header("Authorization", auth)
+            .header("Depth", "1")
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (resp.code == 401) throw IOException("Anmeldung abgelehnt (401). Benutzername oder App-Passwort prüfen.")
+            if (resp.code == 404) throw IOException("Ordner nicht gefunden (404): $folderUrl")
+            if (resp.code != 207) throw IOException("Server antwortet mit Code ${resp.code}")
+            val xml = resp.body?.string() ?: throw IOException("Leere Antwort vom Server")
+            return parse(xml, folderUrl)
+        }
+    }
+
+    private fun parse(xml: String, folderUrl: String): List<Entry> {
+        val factory = DocumentBuilderFactory.newInstance()
+        factory.isNamespaceAware = true
+        val doc = factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
+        val base = URI.create(folderUrl)
+        val selfPath = base.path.trimEnd('/')
+        val responses = doc.getElementsByTagNameNS("DAV:", "response")
+        val result = ArrayList<Entry>()
+        for (i in 0 until responses.length) {
+            val r = responses.item(i) as Element
+            val hrefNodes = r.getElementsByTagNameNS("DAV:", "href")
+            if (hrefNodes.length == 0) continue
+            val href = hrefNodes.item(0).textContent.trim()
+            val resolved = base.resolve(href)
+            if (resolved.path.trimEnd('/') == selfPath) continue
+            val isDir = r.getElementsByTagNameNS("DAV:", "collection").length > 0
+            result.add(Entry(resolved.toString(), isDir))
+        }
+        return result
+    }
+
+    /** Durchsucht Unterordner (Breitensuche) und liefert alle Dateien mit passender Endung. */
+    fun listRecursive(rootUrl: String, extensions: Set<String>, maxRequests: Int = 300): List<String> {
+        val files = ArrayList<String>()
+        val queue = ArrayDeque<String>()
+        queue.add(rootUrl)
+        var requests = 0
+        while (queue.isNotEmpty() && requests < maxRequests) {
+            val dir = queue.removeFirst()
+            requests++
+            for (e in list(dir)) {
+                if (e.isDir) {
+                    queue.add(if (e.url.endsWith("/")) e.url else e.url + "/")
+                } else {
+                    val ext = e.url.substringAfterLast('.', "").lowercase()
+                    if (extensions.contains(ext)) files.add(e.url)
+                }
+            }
+        }
+        return files
+    }
+
+    fun download(url: String, target: File) {
+        val req = Request.Builder().url(url).header("Authorization", auth).build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("Download fehlgeschlagen (Code ${resp.code})")
+            val body = resp.body ?: throw IOException("Leere Antwort beim Download")
+            body.byteStream().use { input ->
+                target.outputStream().use { out -> input.copyTo(out) }
+            }
+        }
+    }
+}
