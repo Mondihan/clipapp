@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.net.Uri
 import java.io.File
@@ -97,11 +98,14 @@ object WallpaperJob {
         Prefs.put(ctx, "status", "Zeichne Bild …")
         val bmp = PaintRenderer(w, h, 0.24f).render(weekday, dateStr, typeface, clip, fills)
 
-        WallpaperManager.getInstance(ctx).setBitmap(bmp, null, true, WallpaperManager.FLAG_LOCK)
+        // Das ganze Bild soll sichtbar sein: Ausschnitt ausdrücklich auf das komplette Bild setzen
+        val wm = WallpaperManager.getInstance(ctx)
+        wm.setBitmap(bmp, Rect(0, 0, bmp.width, bmp.height), true, WallpaperManager.FLAG_LOCK)
 
         work.deleteRecursively()
         Prefs.putLong(ctx, "lastDay", today.toEpochDay())
-        return "Fertig: $weekday, $dateStr – Schrift: $fontName, Clipart: ${nameOf(clipUrlPick)}"
+        return "Fertig: $weekday, $dateStr – Schrift: $fontName, Clipart: ${nameOf(clipUrlPick)}" +
+            " (Bild ${bmp.width}×${bmp.height}, System wünscht ${wm.desiredMinimumWidth}×${wm.desiredMinimumHeight})"
     }
 
     private fun nameOf(url: String): String = Uri.decode(url.substringAfterLast('/'))
@@ -116,7 +120,7 @@ object WallpaperJob {
             val cached = f.readLines().filter { it.isNotBlank() }
             if (cached.isNotEmpty()) return cached
         }
-        val list = client.listRecursive(rootUrl, exts)
+        val list = client.listRecursive(rootUrl, exts, 3000)
         f.writeText(list.joinToString("\n"))
         return list
     }
