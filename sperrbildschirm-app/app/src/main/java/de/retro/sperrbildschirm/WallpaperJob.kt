@@ -104,8 +104,14 @@ object WallpaperJob {
         val inset = (1f - 1f / zoom) / 2f + 0.006f
         val view = RectF(inset, inset, 1f - inset, 1f - inset)
 
+        val backdrop: Bitmap? = try {
+            BitmapFactory.decodeResource(ctx.resources, R.drawable.bliss)
+        } catch (e: Throwable) {
+            null
+        }
+
         Prefs.put(ctx, "status", "Zeichne Bild …")
-        val bmp = PaintRenderer(w, h, view, 0.24f, theme).render(fontName.substringBeforeLast('.'), typeface, clip)
+        val bmp = PaintRenderer(w, h, view, 0.215f, theme).render(fontName.substringBeforeLast('.'), typeface, clip, backdrop)
 
         // Das ganze Bild soll sichtbar sein: Ausschnitt ausdrücklich auf das komplette Bild setzen
         val wm = WallpaperManager.getInstance(ctx)

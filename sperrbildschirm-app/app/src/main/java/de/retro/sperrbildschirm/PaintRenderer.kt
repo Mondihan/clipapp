@@ -4,11 +4,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import kotlin.math.PI
 import kotlin.math.cos
@@ -25,7 +27,7 @@ class PaintRenderer(
     private val bw: Int,
     private val bh: Int,
     private val view: RectF,
-    private val top: Float,
+    private val screenTop: Float,
     private val theme: ClipTheme
 ) {
 
@@ -62,10 +64,16 @@ class PaintRenderer(
 
     // Das Fenster wird nur in den Bereich [view] des Bildes gezeichnet (Anteile 0..1),
     // weil das System den Sperrbildschirm-Hintergrund leicht aufzoomt.
+    // Bildschirmanteil (0..1) -> Bildpunkte, bezogen auf den Teil des Bildes, der sichtbar bleibt
+    private fun sx(f: Float): Float = bw * ((view.left - 0.006f) + f * (view.right - view.left + 0.012f))
+    private fun sy(f: Float): Float = bh * ((view.top - 0.006f) + f * (view.bottom - view.top + 0.012f))
+
+    // Das Fenster beginnt erst bei [screenTop] (unter der Systemuhr); darüber ist der Himmel
+    private val winTop: Float = sy(screenTop)
     private val W: Int = max(100, Math.round(bw * (view.right - view.left)))
-    private val H: Int = max(100, Math.round(bh * (view.bottom - view.top)))
+    private val H: Int = max(100, Math.round(bh * view.bottom - winTop))
     private val offX: Float = bw * view.left
-    private val offY: Float = bh * view.top
+    private val offY: Float = winTop
 
     private val DESKTOP: Int = theme.desktop
     private val FACE: Int = theme.face
@@ -363,9 +371,71 @@ class PaintRenderer(
         return y + th + 2f * boxPad + areaH * 0.035f
     }
 
+    // ------------------------------------------------------------ Hintergrund: Himmel, Wolken, grüner Hügel
+    private fun cloud(cx: Float, cy: Float, r: Float, p: Paint) {
+        val parts = arrayOf(
+            floatArrayOf(-1.2f, 0.2f, 0.55f), floatArrayOf(-0.5f, -0.1f, 0.8f),
+            floatArrayOf(0.4f, -0.2f, 0.9f), floatArrayOf(1.2f, 0.1f, 0.6f), floatArrayOf(0f, 0.25f, 0.8f)
+        )
+        p.color = Color.argb(70, 255, 255, 255)
+        for (q in parts) cv.drawCircle(cx + q[0] * r, cy + q[1] * r, q[2] * r * 1.3f, p)
+        p.color = Color.argb(235, 255, 255, 255)
+        for (q in parts) cv.drawCircle(cx + q[0] * r, cy + q[1] * r, q[2] * r, p)
+    }
+
+    /** Foto als Hintergrund über dem Fenster: Himmel und Hügelkante füllen den Streifen bis zur Fensterkante. */
+    private fun photo(b: Bitmap) {
+        cv.drawColor(c(70, 150, 36))
+        val srcW = b.width.toFloat()
+        val srcH = min(b.height.toFloat(), srcW * winTop / bw.toFloat())
+        val bottom = min(b.height.toFloat(), b.height * 0.72f)
+        val srcTop = max(0f, bottom - srcH)
+        cv.drawBitmap(
+            b,
+            Rect(0, srcTop.toInt(), b.width, min(b.height, (srcTop + srcH).toInt())),
+            RectF(0f, 0f, bw.toFloat(), winTop + 2f),
+            imgP
+        )
+    }
+
+    private fun scenery() {
+        val wF = bw.toFloat()
+        val hF = bh.toFloat()
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.style = Paint.Style.FILL
+        p.shader = LinearGradient(
+            0f, 0f, 0f, winTop,
+            intArrayOf(c(26, 100, 205), c(88, 160, 235), c(176, 218, 250)),
+            floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP
+        )
+        cv.drawRect(0f, 0f, wF, hF, p)
+        p.shader = null
+
+        // Wolken (über und neben der Systemuhr, damit die weiße Uhr lesbar bleibt)
+        val clouds = arrayOf(
+            floatArrayOf(0.22f, 0.075f, 0.050f), floatArrayOf(0.74f, 0.062f, 0.060f),
+            floatArrayOf(0.50f, 0.108f, 0.030f), floatArrayOf(0.92f, 0.160f, 0.028f)
+        )
+        for (cl in clouds) cloud(sx(cl[0]), sy(cl[1]), wF * cl[2], p)
+
+        // Grüner Hügel
+        val hill = Path()
+        hill.moveTo(0f, sy(0.175f))
+        hill.cubicTo(wF * 0.35f, sy(0.150f), wF * 0.70f, sy(0.185f), wF, sy(0.225f))
+        hill.lineTo(wF, hF)
+        hill.lineTo(0f, hF)
+        hill.close()
+        p.shader = LinearGradient(
+            0f, sy(0.15f), 0f, sy(0.24f),
+            c(125, 205, 70), c(52, 140, 36), Shader.TileMode.CLAMP
+        )
+        cv.drawPath(hill, p)
+        p.shader = null
+    }
+
     // ------------------------------------------------------------ Hauptzeichnung
-    fun render(label: String, tf: Typeface, clip: Bitmap): Bitmap {
-        cv.drawColor(DESKTOP)
+    fun render(label: String, tf: Typeface, clip: Bitmap, backdrop: Bitmap?): Bitmap {
+        if (backdrop != null) photo(backdrop) else scenery()
         cv.save()
         cv.translate(offX, offY)
         cv.clipRect(0f, 0f, W.toFloat(), H.toFloat())
@@ -492,7 +562,7 @@ class PaintRenderer(
         val wc = canvasR.width()
         val hc = canvasR.height()
         val boxPad = S(26)
-        var y = max(canvasR.top + hc * 0.035f, H * top) + boxPad
+        var y = canvasR.top + hc * 0.03f + boxPad
 
         y = textBlock(label, tf, theme.text1, y, canvasR.left, wc, hc, 0.80f, 0.12f, boxPad)
 
