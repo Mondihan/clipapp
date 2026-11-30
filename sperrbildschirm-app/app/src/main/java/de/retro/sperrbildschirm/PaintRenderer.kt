@@ -21,19 +21,19 @@ import kotlin.math.sin
  * Wochentag und Datum stehen in der Tagesschrift, darunter das Clipart.
  * [top] ist der Anteil der Bildhöhe, ab dem Inhalt beginnt (Platz für die Systemuhr).
  */
-class PaintRenderer(private val W: Int, private val H: Int, private val top: Float) {
+class PaintRenderer(
+    private val bw: Int,
+    private val bh: Int,
+    private val view: RectF,
+    private val top: Float,
+    private val theme: ClipTheme
+) {
 
     companion object {
         private fun c(r: Int, g: Int, b: Int): Int = Color.rgb(r, g, b)
 
-        private val DESKTOP = c(59, 42, 122)
-        private val FACE = c(201, 186, 234)
-        private val HI = c(244, 239, 253)
-        private val LO = c(120, 102, 172)
-        private val TITLE = c(90, 53, 170)
         private val WHITE = c(255, 255, 255)
         private val BLACK = c(0, 0, 0)
-        private val TRACK = c(222, 212, 243)
 
         val TEXT_FILLS: List<Int> = listOf(
             c(169, 139, 232), c(250, 235, 80), c(255, 128, 176),
@@ -60,7 +60,21 @@ class PaintRenderer(private val W: Int, private val H: Int, private val top: Flo
         )
     }
 
-    private val bmp: Bitmap = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+    // Das Fenster wird nur in den Bereich [view] des Bildes gezeichnet (Anteile 0..1),
+    // weil das System den Sperrbildschirm-Hintergrund leicht aufzoomt.
+    private val W: Int = max(100, Math.round(bw * (view.right - view.left)))
+    private val H: Int = max(100, Math.round(bh * (view.bottom - view.top)))
+    private val offX: Float = bw * view.left
+    private val offY: Float = bh * view.top
+
+    private val DESKTOP: Int = theme.desktop
+    private val FACE: Int = theme.face
+    private val HI: Int = theme.hi
+    private val LO: Int = theme.lo
+    private val TITLE: Int = theme.title
+    private val TRACK: Int = theme.track
+
+    private val bmp: Bitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
     private val cv = Canvas(bmp)
     private val fillP = Paint()
     private val strokeP = Paint().apply { style = Paint.Style.STROKE }
@@ -350,8 +364,11 @@ class PaintRenderer(private val W: Int, private val H: Int, private val top: Flo
     }
 
     // ------------------------------------------------------------ Hauptzeichnung
-    fun render(weekday: String, dateStr: String, tf: Typeface, clip: Bitmap, fills: List<Int>): Bitmap {
+    fun render(weekday: String, dateStr: String, tf: Typeface, clip: Bitmap): Bitmap {
         cv.drawColor(DESKTOP)
+        cv.save()
+        cv.translate(offX, offY)
+        cv.clipRect(0f, 0f, W.toFloat(), H.toFloat())
         val wx1 = W.toFloat()
         val wy1 = H.toFloat()
         val b = S(2.4f)
@@ -430,9 +447,9 @@ class PaintRenderer(private val W: Int, private val H: Int, private val top: Flo
         // Vorder- und Hintergrundfarbe
         val cby0 = by0 + 8 * th + S(26)
         bevel(tbx, cby0, tbx + 2 * tw, cby0 + S(170), false, 2)
-        rect(tbx + S(70), cby0 + S(70), tbx + S(150), cby0 + S(150), fills[1])
+        rect(tbx + S(70), cby0 + S(70), tbx + S(150), cby0 + S(150), theme.text2)
         outline(tbx + S(70), cby0 + S(70), tbx + S(150), cby0 + S(150), BLACK, max(1f, S(2)))
-        rect(tbx + S(20), cby0 + S(20), tbx + S(100), cby0 + S(100), fills[0])
+        rect(tbx + S(20), cby0 + S(20), tbx + S(100), cby0 + S(100), theme.text1)
         outline(tbx + S(20), cby0 + S(20), tbx + S(100), cby0 + S(100), BLACK, max(1f, S(2)))
 
         // Leinwand mit Rollbalken
@@ -477,8 +494,8 @@ class PaintRenderer(private val W: Int, private val H: Int, private val top: Flo
         val boxPad = S(26)
         var y = max(canvasR.top + hc * 0.035f, H * top) + boxPad
 
-        y = textBlock(weekday, tf, fills[0], y, canvasR.left, wc, hc, 0.78f, 0.12f, boxPad)
-        y = textBlock(dateStr, tf, fills[1], y, canvasR.left, wc, hc, 0.60f, 0.075f, boxPad)
+        y = textBlock(weekday, tf, theme.text1, y, canvasR.left, wc, hc, 0.78f, 0.12f, boxPad)
+        y = textBlock(dateStr, tf, theme.text2, y, canvasR.left, wc, hc, 0.60f, 0.075f, boxPad)
 
         val availH = canvasR.bottom - hc * 0.03f - boxPad - y
         val availW = wc * 0.78f
@@ -508,8 +525,9 @@ class PaintRenderer(private val W: Int, private val H: Int, private val top: Flo
         text("Drücken Sie F1, um Hilfe zu erhalten.", pad + b + S(14), (sy0 + sy1) / 2f, S(30), false, BLACK)
         val ix0 = mid + S(28)
         dashedRect(ix0, (sy0 + sy1) / 2f - S(14), ix0 + S(44), (sy0 + sy1) / 2f + S(14), S(6), max(2f, S(2)))
-        text("$W × $H", ix0 + S(72), (sy0 + sy1) / 2f, S(30), false, BLACK)
+        text("$bw × $bh", ix0 + S(72), (sy0 + sy1) / 2f, S(30), false, BLACK)
 
+        cv.restore()
         return bmp
     }
 }

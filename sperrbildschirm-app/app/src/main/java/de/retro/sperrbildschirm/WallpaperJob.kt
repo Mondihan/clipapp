@@ -6,8 +6,11 @@ import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
+import android.view.WindowManager
 import java.io.File
 import java.io.IOException
 import java.time.LocalDate
@@ -89,14 +92,20 @@ object WallpaperJob {
         client.download(clipUrlPick, clipFile)
         val clip = trim(loadBitmap(clipFile, clipUrlPick))
 
-        val fills = PaintRenderer.TEXT_FILLS.shuffled(rnd).take(2)
+        // Farben von Fenster und Schrift kommen aus dem Clipart
+        val theme = ClipTheme.from(clip)
 
-        // Bildgröße = Bildschirmgröße (Hochformat)
-        val dm = Resources.getSystem().displayMetrics
-        val w = minOf(dm.widthPixels, dm.heightPixels)
-        val h = maxOf(dm.widthPixels, dm.heightPixels)
+        // Bildgröße = echte Bildschirmgröße (Hochformat, mit Statusleiste und Navigationsleiste)
+        val (w, h) = screenSize(ctx)
+
+        // Das System zoomt den Sperrbildschirm-Hintergrund auf: das Fenster wird deshalb
+        // nur in den Bereich gezeichnet, der danach sichtbar bleibt.
+        val zoom = (Prefs.get(ctx, "zoom").trim().replace(',', '.').toFloatOrNull() ?: 1.10f).coerceIn(1.0f, 1.6f)
+        val inset = (1f - 1f / zoom) / 2f + 0.006f
+        val view = RectF(inset, inset, 1f - inset, 1f - inset)
+
         Prefs.put(ctx, "status", "Zeichne Bild …")
-        val bmp = PaintRenderer(w, h, 0.24f).render(weekday, dateStr, typeface, clip, fills)
+        val bmp = PaintRenderer(w, h, view, 0.24f, theme).render(weekday, dateStr, typeface, clip)
 
         // Das ganze Bild soll sichtbar sein: Ausschnitt ausdrücklich auf das komplette Bild setzen
         val wm = WallpaperManager.getInstance(ctx)
@@ -112,8 +121,25 @@ object WallpaperJob {
         work.deleteRecursively()
         Prefs.putLong(ctx, "lastDay", today.toEpochDay())
         return "Fertig: $weekday, $dateStr – Schrift: $fontName, Clipart: ${nameOf(clipUrlPick)}" +
-            " (Bild ${bmp.width}×${bmp.height}, System wünschte vorher $wishBefore," +
+            " (Bild ${bmp.width}×${bmp.height}, Zoom-Ausgleich $zoom, System wünschte vorher $wishBefore," +
             " jetzt ${wm.desiredMinimumWidth}×${wm.desiredMinimumHeight})"
+    }
+
+    /** Echte Bildschirmgröße im Hochformat. */
+    private fun screenSize(ctx: Context): Pair<Int, Int> {
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                val wmgr = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                val b = wmgr.maximumWindowMetrics.bounds
+                if (b.width() > 100 && b.height() > 100) {
+                    return Pair(minOf(b.width(), b.height()), maxOf(b.width(), b.height()))
+                }
+            }
+        } catch (e: Exception) {
+            // Rückfall auf die einfache Angabe
+        }
+        val dm = Resources.getSystem().displayMetrics
+        return Pair(minOf(dm.widthPixels, dm.heightPixels), maxOf(dm.widthPixels, dm.heightPixels))
     }
 
     private fun nameOf(url: String): String = Uri.decode(url.substringAfterLast('/'))

@@ -62,13 +62,19 @@ class MainActivity : Activity() {
         addField(root, "user", "Benutzername", "NAME", false)
         addField(root, "pass", "App-Passwort", "xxxxx-xxxxx-xxxxx-xxxxx-xxxxx", true)
 
+        addField(root, "zoom", "Zoom-Ausgleich (1.10 = Standard, 1.00 = aus)", "1.10", false)
+        fields["zoom"]?.let { if (it.text.isBlank()) it.setText("1.10") }
+
         root.addView(Button(this).apply {
             text = "Speichern und täglich aktivieren"
             setOnClickListener { saveAndStart() }
         })
         root.addView(Button(this).apply {
             text = "Neu würfeln (jetzt anderes Bild)"
-            setOnClickListener { enqueueNow(force = false, reroll = true) }
+            setOnClickListener {
+                fields["zoom"]?.let { z -> Prefs.put(this@MainActivity, "zoom", z.text.toString().trim()) }
+                enqueueNow(force = false, reroll = true)
+            }
         })
 
         statusView = TextView(this).apply {
@@ -106,6 +112,7 @@ class MainActivity : Activity() {
         fields["clipUrl"]?.let { Prefs.put(this, "clipUrl", WallpaperJob.normUrl(it.text.toString())) }
         fields["user"]?.let { Prefs.put(this, "user", it.text.toString().trim()) }
         fields["pass"]?.let { Prefs.put(this, "pass", it.text.toString().trim()) }
+        fields["zoom"]?.let { Prefs.put(this, "zoom", it.text.toString().trim()) }
         Prefs.putLong(this, "lastDay", 0L)
         schedulePeriodic()
         enqueueNow(force = true, reroll = false)
