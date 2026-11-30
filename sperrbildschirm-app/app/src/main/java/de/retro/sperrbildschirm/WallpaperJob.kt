@@ -100,12 +100,20 @@ object WallpaperJob {
 
         // Das ganze Bild soll sichtbar sein: Ausschnitt ausdrücklich auf das komplette Bild setzen
         val wm = WallpaperManager.getInstance(ctx)
+        val wishBefore = "${wm.desiredMinimumWidth}×${wm.desiredMinimumHeight}"
+        try {
+            // sagt dem System: das Hintergrundbild hat genau Bildschirmgröße, bitte nicht aufzoomen
+            wm.suggestDesiredDimensions(bmp.width, bmp.height)
+        } catch (e: Exception) {
+            // ohne diese Angabe geht es trotzdem weiter
+        }
         wm.setBitmap(bmp, Rect(0, 0, bmp.width, bmp.height), true, WallpaperManager.FLAG_LOCK)
 
         work.deleteRecursively()
         Prefs.putLong(ctx, "lastDay", today.toEpochDay())
         return "Fertig: $weekday, $dateStr – Schrift: $fontName, Clipart: ${nameOf(clipUrlPick)}" +
-            " (Bild ${bmp.width}×${bmp.height}, System wünscht ${wm.desiredMinimumWidth}×${wm.desiredMinimumHeight})"
+            " (Bild ${bmp.width}×${bmp.height}, System wünschte vorher $wishBefore," +
+            " jetzt ${wm.desiredMinimumWidth}×${wm.desiredMinimumHeight})"
     }
 
     private fun nameOf(url: String): String = Uri.decode(url.substringAfterLast('/'))

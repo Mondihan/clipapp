@@ -307,7 +307,7 @@ class PaintRenderer(private val W: Int, private val H: Int, private val top: Flo
         while (lo <= hi) {
             val mid = (lo + hi) / 2
             p.textSize = mid.toFloat()
-            val sw = max(2, mid / 16)
+            val sw = 0
             val r = Rect()
             p.getTextBounds(s, 0, s.length, r)
             if (r.width() + 2 * sw <= maxW && r.height() + 2 * sw <= maxH) {
@@ -321,7 +321,7 @@ class PaintRenderer(private val W: Int, private val H: Int, private val top: Flo
         p.textSize = 8f
         val r = Rect()
         p.getTextBounds(s, 0, s.length, r)
-        return Fit(8, 2, r)
+        return Fit(8, 0, r)
     }
 
     /** Zeichnet ein Textfeld mit Rahmen und gibt die untere Kante zurück. */
@@ -341,11 +341,6 @@ class PaintRenderer(private val W: Int, private val H: Int, private val top: Flo
         textP.textAlign = Paint.Align.LEFT
         val dx = x + sw - fit.bounds.left
         val dy = y + sw - fit.bounds.top
-        textP.style = Paint.Style.STROKE
-        textP.strokeWidth = 2f * sw
-        textP.strokeJoin = Paint.Join.ROUND
-        textP.color = darker(fill)
-        cv.drawText(s, dx, dy, textP)
         textP.style = Paint.Style.FILL
         textP.color = fill
         cv.drawText(s, dx, dy, textP)
