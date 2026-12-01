@@ -498,7 +498,7 @@ class PaintRenderer(
 
     /** Foto als Hintergrund über dem Fenster: Himmel und Hügelkante füllen den Streifen bis zur Fensterkante. */
     private fun photo(b: Bitmap) {
-        cv.drawColor(FACE)
+        cv.drawColor(theme.frame)
         // nur der Himmel mit den Wolken (oberes Drittel), rechts, wo die großen Wolken sind
         val srcH = b.height * 0.36f
         val srcW = min(b.width.toFloat(), srcH * bw.toFloat() / max(1f, winTop))
