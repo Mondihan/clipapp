@@ -456,6 +456,34 @@ class PaintRenderer(
         return y + th + 2f * boxPad + areaH * 0.035f
     }
 
+    /** Titelleiste mit Farbverlauf und abgerundeten oberen Ecken. */
+    private fun titleBar(w: Float, bottom: Float, r: Float) {
+        val path = Path()
+        path.addRoundRect(RectF(0f, 0f, w, bottom), floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f), Path.Direction.CW)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.style = Paint.Style.FILL
+        p.shader = LinearGradient(
+            0f, 0f, 0f, bottom,
+            intArrayOf(theme.titleHi, theme.titleMid, theme.titleLo),
+            floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP
+        )
+        cv.drawPath(path, p)
+    }
+
+    /** Runder Fensterknopf wie bei Windows XP. */
+    private fun xpButton(x0: Float, y0: Float, x1: Float, y1: Float, top: Int, bot: Int) {
+        val r = RectF(x0, y0, x1, y1)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.style = Paint.Style.FILL
+        p.shader = LinearGradient(0f, y0, 0f, y1, top, bot, Shader.TileMode.CLAMP)
+        cv.drawRoundRect(r, S(8), S(8), p)
+        p.shader = null
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = max(2f, S(2.4f))
+        p.color = WHITE
+        cv.drawRoundRect(r, S(8), S(8), p)
+    }
+
     // ------------------------------------------------------------ Hintergrund: Himmel, Wolken, grüner Hügel
     private fun cloud(cx: Float, cy: Float, r: Float, p: Paint) {
         val parts = arrayOf(
@@ -529,14 +557,16 @@ class PaintRenderer(
         val b = S(2.4f)
         val pad = S(9)
 
-        bevel(0f, 0f, wx1, wy1, true, b.toInt())
-
-        // Titelleiste
+        // Titelleiste im Stil von Windows XP: Rahmen, Farbverlauf, runde obere Ecken
         val tx0 = pad + b
         val ty0 = pad + b
         val tx1 = wx1 - pad - b
         val ty1 = ty0 + S(60)
-        rect(tx0, ty0, tx1, ty1, TITLE)
+        val barBottom = ty1 + S(10)
+        val corner = S(22)
+        rect(0f, corner, wx1, wy1, theme.frame)
+        rect(S(7), barBottom, wx1 - S(7), wy1 - S(7), FACE)
+        titleBar(wx1, barBottom, corner)
         val ix = tx0 + S(8)
         val iy = ty0 + S(9)
         val isz = S(42)
@@ -553,26 +583,29 @@ class PaintRenderer(
             name = name.dropLast(1)
             title = "$name… - Paint"
         }
+        text(title, tx0 + S(70) + S(2), (ty0 + ty1) / 2f + S(2), S(38), true, c(10, 30, 80))
         text(title, tx0 + S(70), (ty0 + ty1) / 2f, S(38), true, WHITE)
 
-        val bw = S(52)
-        val bh = S(44)
+        val bw = S(46)
+        val bh = S(46)
         val gp = S(6)
         var bx = tx1 - gp - bw
         val by = (ty0 + ty1) / 2f - bh / 2f
+        val gl = max(2f, S(5))
         for (kind in listOf("close", "max", "min")) {
-            bevel(bx, by, bx + bw, by + bh, true, 2)
+            if (kind == "close") xpButton(bx, by, bx + bw, by + bh, c(238, 124, 88), c(190, 52, 24))
+            else xpButton(bx, by, bx + bw, by + bh, theme.titleHi, theme.titleLo)
             val cx = bx + bw / 2f
             val cy = by + bh / 2f
             when (kind) {
                 "close" -> {
-                    line(cx - S(10), cy - S(10), cx + S(10), cy + S(10), BLACK, S(5))
-                    line(cx - S(10), cy + S(10), cx + S(10), cy - S(10), BLACK, S(5))
+                    line(cx - S(10), cy - S(10), cx + S(10), cy + S(10), WHITE, gl)
+                    line(cx - S(10), cy + S(10), cx + S(10), cy - S(10), WHITE, gl)
                 }
-                "max" -> outline(cx - S(11), cy - S(11), cx + S(11), cy + S(11), BLACK, S(4))
-                else -> rect(cx - S(10), cy + S(5), cx + S(10), cy + S(11), BLACK)
+                "max" -> outline(cx - S(11), cy - S(11), cx + S(11), cy + S(11), WHITE, S(4))
+                else -> rect(cx - S(11), cy + S(6), cx + S(5), cy + S(12), WHITE)
             }
-            bx -= bw + (if (kind == "close") S(12) else gp)
+            bx -= bw + gp
         }
 
         // Menüleiste
@@ -689,7 +722,7 @@ class PaintRenderer(
         text("Drücken Sie F1, um Hilfe zu erhalten.", pad + b + S(14), (sy0 + sy1) / 2f, S(30), false, BLACK)
         val ix0 = mid + S(28)
         dashedRect(ix0, (sy0 + sy1) / 2f - S(14), ix0 + S(44), (sy0 + sy1) / 2f + S(14), S(6), max(2f, S(2)))
-        text("$bw × $bh", ix0 + S(72), (sy0 + sy1) / 2f, S(30), false, BLACK)
+        text("${this.bw} × ${this.bh}", ix0 + S(72), (sy0 + sy1) / 2f, S(30), false, BLACK)
 
         cv.restore()
         return bmp

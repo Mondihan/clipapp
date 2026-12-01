@@ -18,7 +18,11 @@ class ClipTheme(
     val title: Int,
     val track: Int,
     val text1: Int,
-    val text2: Int
+    val text2: Int,
+    val frame: Int,
+    val titleHi: Int,
+    val titleMid: Int,
+    val titleLo: Int
 ) {
     companion object {
         private const val BINS = 12
@@ -44,12 +48,17 @@ class ClipTheme(
 
         private fun build(h1: Float, s1: Float, v1: Float, h2: Float, s2: Float, v2: Float): ClipTheme {
             return ClipTheme(
-                desktop = hsv(h2, 0.60f, 0.26f),
-                face = hsv(h2, 0.20f, 0.90f),
-                hi = hsv(h2, 0.05f, 0.98f),
-                lo = hsv(h2, 0.38f, 0.52f),
-                title = legible(h2, 0.72f, 0.60f, 0.16f),
-                track = hsv(h2, 0.10f, 0.94f),
+                desktop = Color.rgb(58, 110, 165),
+                face = Color.rgb(236, 233, 216),
+                hi = Color.rgb(255, 255, 255),
+                lo = Color.rgb(172, 168, 153),
+                title = Color.rgb(0, 84, 227),
+                track = Color.rgb(243, 241, 232),
+                frame = Color.rgb(0, 60, 200),
+                titleHi = Color.rgb(61, 149, 255),
+                titleMid = Color.rgb(0, 88, 238),
+                titleLo = Color.rgb(0, 52, 176),
+
                 text1 = legible(h1, max(0.65f, s1), max(0.60f, v1), 0.42f),
                 text2 = legible(h2, max(0.65f, s2), max(0.60f, v2), 0.42f)
             )

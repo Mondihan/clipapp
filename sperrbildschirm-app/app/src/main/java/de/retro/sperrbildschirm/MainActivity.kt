@@ -51,16 +51,16 @@ class MainActivity : Activity() {
             textSize = 24f
         })
         root.addView(TextView(this).apply {
-            text = "Jeden Tag ein neues Retro-Paint-Bild mit zufälliger Schrift und zufälligem Clipart von deinem Nextcloud-Server."
+            text = "Jeden Tag ein neues Retro-Paint-Bild mit zufälliger Schrift und zufälligem Clipart von deinem Server."
             setPadding(0, (8 * d).toInt(), 0, (12 * d).toInt())
         })
 
         addField(root, "fontsUrl", "Ordner mit Schriften (WebDAV-Adresse)",
-            "https://cloud.example.com/remote.php/dav/files/NAME/Schriften/", false)
+            "https://u123456.your-storagebox.de/Schriften/", false)
         addField(root, "clipUrl", "Ordner mit Clipart (WebDAV-Adresse)",
-            "https://cloud.example.com/remote.php/dav/files/NAME/Clipart/", false)
+            "https://u123456.your-storagebox.de/Clipart/", false)
         addField(root, "user", "Benutzername", "NAME", false)
-        addField(root, "pass", "App-Passwort", "xxxxx-xxxxx-xxxxx-xxxxx-xxxxx", true)
+        addField(root, "pass", "Passwort", "xxxxx-xxxxx-xxxxx-xxxxx-xxxxx", true)
 
         addField(root, "zoom", "Zoom-Ausgleich (1.10 = Standard, 1.00 = aus)", "1.10", false)
         fields["zoom"]?.let { if (it.text.isBlank()) it.setText("1.10") }
