@@ -456,10 +456,8 @@ class PaintRenderer(
         return y + th + 2f * boxPad + areaH * 0.035f
     }
 
-    /** Titelleiste mit Farbverlauf und abgerundeten oberen Ecken. */
+    /** Titelleiste mit Farbverlauf, über die ganze Bildbreite, damit seitlich kein Übergang sichtbar ist. */
     private fun titleBar(w: Float, bottom: Float, r: Float) {
-        val path = Path()
-        path.addRoundRect(RectF(0f, 0f, w, bottom), floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f), Path.Direction.CW)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.style = Paint.Style.FILL
         p.shader = LinearGradient(
@@ -467,7 +465,7 @@ class PaintRenderer(
             intArrayOf(theme.titleHi, theme.titleMid, theme.titleLo),
             floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP
         )
-        cv.drawPath(path, p)
+        cv.drawRect(-offX, 0f, bw - offX, bottom, p)
     }
 
     /** Runder Fensterknopf wie bei Windows XP. */
@@ -551,7 +549,6 @@ class PaintRenderer(
         if (backdrop != null) photo(backdrop) else scenery()
         cv.save()
         cv.translate(offX, offY)
-        cv.clipRect(0f, 0f, W.toFloat(), H.toFloat())
         val wx1 = W.toFloat()
         val wy1 = H.toFloat()
         val b = S(2.4f)
