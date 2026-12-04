@@ -1,9 +1,11 @@
 package de.retro.sperrbildschirm
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.InputType
 import android.view.ViewGroup
 import android.widget.Button
@@ -77,11 +79,30 @@ class MainActivity : Activity() {
             }
         })
 
+        root.addView(Button(this).apply {
+            text = "Akku-Optimierung für die App ausschalten"
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                } catch (e: Exception) {
+                    // Einstellungsseite nicht verfügbar
+                }
+            }
+        })
+
         statusView = TextView(this).apply {
             setPadding(0, (16 * d).toInt(), 0, 0)
             textSize = 15f
         }
         root.addView(statusView)
+
+        if (Prefs.get(this, "fontsUrl").isNotBlank() && Prefs.get(this, "pass").isNotBlank()) {
+            DailyAlarm.schedule(this)
+            schedulePeriodicKeep()
+            if (Prefs.getLong(this, "lastDay") != java.time.LocalDate.now().toEpochDay()) {
+                DailyAlarm.enqueueRun(this)
+            }
+        }
 
         setContentView(ScrollView(this).apply {
             addView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -115,6 +136,7 @@ class MainActivity : Activity() {
         fields["zoom"]?.let { Prefs.put(this, "zoom", it.text.toString().trim()) }
         Prefs.putLong(this, "lastDay", 0L)
         schedulePeriodic()
+        DailyAlarm.schedule(this)
         enqueueNow(force = true, reroll = false)
     }
 
@@ -137,6 +159,17 @@ class MainActivity : Activity() {
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
         WorkManager.getInstance(this).enqueueUniquePeriodicWork("daily", ExistingPeriodicWorkPolicy.UPDATE, req)
+    }
+
+    private fun schedulePeriodicKeep() {
+        val now = LocalDateTime.now()
+        val next = now.toLocalDate().plusDays(1).atTime(0, 10)
+        val delayMin = Duration.between(now, next).toMinutes()
+        val req = PeriodicWorkRequestBuilder<DailyWorker>(24, TimeUnit.HOURS)
+            .setInitialDelay(delayMin, TimeUnit.MINUTES)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork("daily", ExistingPeriodicWorkPolicy.KEEP, req)
     }
 
     override fun onResume() {

@@ -8,6 +8,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.random.Random
 
 /** Farben für Fenster und Schrift, abgeleitet aus den Farben des Cliparts. */
 class ClipTheme(
@@ -65,9 +66,13 @@ class ClipTheme(
         }
 
         /** Lila Standard, wenn das Clipart kaum Farbe hat (schwarz-weiß oder grau). */
-        fun fallback(): ClipTheme = build(262f, 0.60f, 0.75f, 25f, 0.75f, 0.90f)
+        fun fallback(rnd: Random): ClipTheme {
+            val h1 = rnd.nextFloat() * 360f
+            val h2 = h1 + 140f + rnd.nextFloat() * 80f
+            return build(h1, 0.75f, 0.80f, h2, 0.75f, 0.85f)
+        }
 
-        fun from(clip: Bitmap): ClipTheme {
+        fun from(clip: Bitmap, rnd: Random): ClipTheme {
             try {
                 val sw = max(1, min(64, clip.width))
                 val sh = max(1, min(64, clip.height))
@@ -87,7 +92,7 @@ class ClipTheme(
                     if ((p ushr 24) < 128) continue
                     opaque++
                     Color.colorToHSV(p, hv)
-                    if (hv[1] < 0.28f || hv[2] < 0.28f) continue
+                    if (hv[1] < 0.22f || hv[2] < 0.22f) continue
                     colored++
                     val w = hv[1] * hv[2]
                     val bin = min(BINS - 1, (hv[0] / (360f / BINS)).toInt())
@@ -98,7 +103,7 @@ class ClipTheme(
                     xSum[bin] += (cos(rad) * w).toFloat()
                     ySum[bin] += (sin(rad) * w).toFloat()
                 }
-                if (opaque == 0 || colored < opaque * 0.03) return fallback()
+                if (opaque == 0 || colored < opaque * 0.02) return fallback(rnd)
 
                 var b1 = 0
                 for (i in 1 until BINS) if (wSum[i] > wSum[b1]) b1 = i
@@ -125,7 +130,7 @@ class ClipTheme(
                     build(h1, s1, v1, h1 + 180f, s1, v1)
                 }
             } catch (e: Exception) {
-                return fallback()
+                return fallback(rnd)
             }
         }
     }

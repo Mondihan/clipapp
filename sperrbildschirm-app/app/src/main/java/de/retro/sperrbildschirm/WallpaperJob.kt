@@ -93,7 +93,7 @@ object WallpaperJob {
         val clip = trim(loadBitmap(clipFile, clipUrlPick))
 
         // Farben von Fenster und Schrift kommen aus dem Clipart
-        val theme = ClipTheme.from(clip)
+        val theme = ClipTheme.from(clip, rnd)
 
         // Bildgröße = echte Bildschirmgröße (Hochformat, mit Statusleiste und Navigationsleiste)
         val (w, h) = screenSize(ctx)
@@ -126,7 +126,8 @@ object WallpaperJob {
 
         work.deleteRecursively()
         Prefs.putLong(ctx, "lastDay", today.toEpochDay())
-        return "Fertig: $weekday, $dateStr – Schrift: $fontName, Clipart: ${nameOf(clipUrlPick)}" +
+        val stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("dd.MM. HH:mm"))
+        return "Fertig ($stamp): $weekday, $dateStr – Schrift: $fontName, Clipart: ${nameOf(clipUrlPick)}" +
             " (Bild ${bmp.width}×${bmp.height}, Zoom-Ausgleich $zoom, System wünschte vorher $wishBefore," +
             " jetzt ${wm.desiredMinimumWidth}×${wm.desiredMinimumHeight})"
     }
