@@ -18,16 +18,47 @@ import org.xml.sax.InputSource
 class NextcloudClient(user: String, pass: String) {
 
     private val http = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     private val auth = Credentials.basic(user, pass)
 
     data class Entry(val url: String, val isDir: Boolean)
 
-    /** Listet genau eine Ordnerebene auf. */
+    /** Zahl der durchsuchten Ordner beim letzten Lauf von [listRecursive]. */
+    var lastDirs: Int = 0
+        private set
+
+    /** true, wenn die Suche abgebrochen wurde und nicht alle Ordner erfasst sind. */
+    var lastTruncated: Boolean = false
+        private set
+
+    /** Listet genau eine Ordnerebene auf und versucht es bei Zeitüberschreitung erneut. */
     fun list(folderUrl: String): List<Entry> {
+        var last: IOException? = null
+        for (attempt in 1..3) {
+            try {
+                return listOnce(folderUrl)
+            } catch (e: IOException) {
+                val msg = e.message ?: ""
+                val retriable = e is java.net.SocketTimeoutException ||
+                    msg.contains("timeout", true) || msg.contains("reset", true)
+                if (!retriable || attempt == 3) throw e
+                last = e
+                try {
+                    Thread.sleep(1500L * attempt)
+                } catch (ie: InterruptedException) {
+                    throw e
+                }
+            }
+        }
+        throw last ?: IOException("Ordner nicht lesbar: $folderUrl")
+    }
+
+    private fun listOnce(folderUrl: String): List<Entry> {
         val body = """<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"""
             .toRequestBody("application/xml".toMediaType())
         val req = Request.Builder()
@@ -70,20 +101,25 @@ class NextcloudClient(user: String, pass: String) {
     fun listRecursive(rootUrl: String, extensions: Set<String>, maxRequests: Int = 300): List<String> {
         val files = ArrayList<String>()
         val queue = ArrayDeque<String>()
+        val seen = HashSet<String>()
         queue.add(rootUrl)
+        seen.add(rootUrl)
         var requests = 0
         while (queue.isNotEmpty() && requests < maxRequests) {
             val dir = queue.removeFirst()
             requests++
             for (e in list(dir)) {
                 if (e.isDir) {
-                    queue.add(if (e.url.endsWith("/")) e.url else e.url + "/")
+                    val sub = if (e.url.endsWith("/")) e.url else e.url + "/"
+                    if (seen.add(sub)) queue.add(sub)
                 } else {
                     val ext = e.url.substringAfterLast('.', "").lowercase()
                     if (extensions.contains(ext)) files.add(e.url)
                 }
             }
         }
+        lastDirs = requests
+        lastTruncated = queue.isNotEmpty()
         return files
     }
 

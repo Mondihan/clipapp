@@ -80,6 +80,10 @@ class MainActivity : Activity() {
         })
 
         root.addView(Button(this).apply {
+            text = "Dateiliste vom Server neu einlesen"
+            setOnClickListener { enqueueNow(force = true, reroll = false) }
+        })
+        root.addView(Button(this).apply {
             text = "Akku-Optimierung für die App ausschalten"
             setOnClickListener {
                 try {

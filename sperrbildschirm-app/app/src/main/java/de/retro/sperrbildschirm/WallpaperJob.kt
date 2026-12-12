@@ -53,8 +53,10 @@ object WallpaperJob {
 
         Prefs.put(ctx, "status", "Lade Dateiliste vom Server …")
         val client = NextcloudClient(user, pass)
-        val fonts = cachedList(ctx, client, "fonts", fontsUrl, FONT_EXT, force || reroll)
-        val clips = cachedList(ctx, client, "clips", clipUrl, IMG_EXT, force || reroll)
+        // Die Dateiliste wird nur beim Speichern neu geholt. Beim Würfeln und beim
+        // Tageslauf reicht die gespeicherte Liste, das Durchsuchen dauert sonst zu lange.
+        val fonts = cachedList(ctx, client, "fonts", fontsUrl, FONT_EXT, force)
+        val clips = cachedList(ctx, client, "clips", clipUrl, IMG_EXT, force)
         if (fonts.isEmpty()) throw IOException("Im Schriften-Ordner wurden keine .ttf/.otf-Dateien gefunden.")
         if (clips.isEmpty()) throw IOException("Im Clipart-Ordner wurden keine Bilder gefunden.")
 
@@ -85,9 +87,12 @@ object WallpaperJob {
         }
         if (typeface == null) throw IOException("Keine Schrift ladbar. Letzter Grund: $lastError")
 
-        // Clipart
+        // Clipart: aus einer gemischten Warteliste. Jedes Bild kommt erst wieder dran,
+        // wenn alle anderen einmal gezeigt wurden.
         Prefs.put(ctx, "status", "Lade Clipart …")
-        val clipUrlPick = clips.random(rnd)
+        val clipUrlPick = nextClip(ctx, clips, rnd)
+        val folder = clipUrlPick.substringBeforeLast('/')
+        val remaining = queueFile(ctx).let { if (it.exists()) it.readLines().count { l -> l.isNotBlank() } else 0 }
         val clipFile = File(work, "clip.${clipUrlPick.substringAfterLast('.', "png").lowercase()}")
         client.download(clipUrlPick, clipFile)
         val clip = trim(loadBitmap(clipFile, clipUrlPick))
@@ -127,7 +132,11 @@ object WallpaperJob {
         work.deleteRecursively()
         Prefs.putLong(ctx, "lastDay", today.toEpochDay())
         val stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("dd.MM. HH:mm"))
+        val trunc = if (Prefs.get(ctx, "clipsTrunc") == "1")
+            " ACHTUNG: Die Ordnersuche wurde abgebrochen, es sind nicht alle Ordner erfasst." else ""
         return "Fertig ($stamp): $weekday, $dateStr – Schrift: $fontName, Clipart: ${nameOf(clipUrlPick)}" +
+            " aus ${Uri.decode(folder.substringAfterLast('/'))}" +
+            " (${clips.size} Bilder, ${fonts.size} Schriften; noch $remaining Bilder bis zur Wiederholung)$trunc" +
             " (Bild ${bmp.width}×${bmp.height}, Zoom-Ausgleich $zoom, System wünschte vorher $wishBefore," +
             " jetzt ${wm.desiredMinimumWidth}×${wm.desiredMinimumHeight})"
     }
@@ -149,6 +158,36 @@ object WallpaperJob {
         return Pair(minOf(dm.widthPixels, dm.heightPixels), maxOf(dm.widthPixels, dm.heightPixels))
     }
 
+    private fun queueFile(ctx: Context): File = File(ctx.filesDir, "queue.txt")
+
+    /**
+     * Nimmt das nächste Bild aus einer gemischten Warteliste und streicht es daraus.
+     * Ist die Liste leer, wird neu gemischt. So wiederholt sich kein Bild,
+     * bevor nicht alle anderen an der Reihe waren.
+     */
+    private fun nextClip(ctx: Context, clips: List<String>, rnd: Random): String {
+        val qf = queueFile(ctx)
+        val known = clips.toHashSet()
+        var queue = if (qf.exists()) qf.readLines().filter { it.isNotBlank() && known.contains(it) } else emptyList()
+        if (queue.isEmpty()) queue = clips.shuffled(rnd)
+
+        // möglichst nicht zweimal hintereinander aus demselben Ordner
+        val lastFolder = Prefs.get(ctx, "lastFolder")
+        var idx = queue.indexOfFirst { it.substringBeforeLast('/') != lastFolder }
+        if (idx < 0) idx = 0
+        val pick = queue[idx]
+
+        val rest = ArrayList<String>(queue.size - 1)
+        for (i in queue.indices) if (i != idx) rest.add(queue[i])
+        try {
+            qf.writeText(rest.joinToString("\n"))
+        } catch (e: Exception) {
+            // ohne gespeicherte Warteliste wird beim nächsten Mal neu gemischt
+        }
+        Prefs.put(ctx, "lastFolder", pick.substringBeforeLast('/'))
+        return pick
+    }
+
     private fun nameOf(url: String): String = Uri.decode(url.substringAfterLast('/'))
 
     private fun cachedList(
@@ -156,12 +195,19 @@ object WallpaperJob {
         rootUrl: String, exts: Set<String>, refresh: Boolean
     ): List<String> {
         val f = File(ctx.filesDir, "$name.txt")
-        val fresh = f.exists() && System.currentTimeMillis() - f.lastModified() < 7L * 24 * 3600 * 1000
-        if (!refresh && fresh) {
-            val cached = f.readLines().filter { it.isNotBlank() }
-            if (cached.isNotEmpty()) return cached
+        val cached = if (f.exists()) f.readLines().filter { it.isNotBlank() } else emptyList()
+        val fresh = f.exists() && System.currentTimeMillis() - f.lastModified() < 30L * 24 * 3600 * 1000
+        if (!refresh && fresh && cached.isNotEmpty()) return cached
+
+        Prefs.put(ctx, "status", "Durchsuche Ordner auf dem Server … (das dauert beim ersten Mal)")
+        val list = try {
+            client.listRecursive(rootUrl, exts, 9000)
+        } catch (e: Exception) {
+            // Server nicht erreichbar oder zu langsam: lieber mit der alten Liste weitermachen
+            if (cached.isNotEmpty()) return cached else throw e
         }
-        val list = client.listRecursive(rootUrl, exts, 3000)
+        if (list.isEmpty() && cached.isNotEmpty()) return cached
+        Prefs.put(ctx, name + "Trunc", if (client.lastTruncated) "1" else "0")
         f.writeText(list.joinToString("\n"))
         return list
     }
