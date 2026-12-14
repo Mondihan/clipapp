@@ -55,10 +55,16 @@ object WallpaperJob {
         val client = NextcloudClient(user, pass)
         // Die Dateiliste wird nur beim Speichern neu geholt. Beim Würfeln und beim
         // Tageslauf reicht die gespeicherte Liste, das Durchsuchen dauert sonst zu lange.
-        val fonts = cachedList(ctx, client, "fonts", fontsUrl, FONT_EXT, force)
-        val clips = cachedList(ctx, client, "clips", clipUrl, IMG_EXT, force)
-        if (fonts.isEmpty()) throw IOException("Im Schriften-Ordner wurden keine .ttf/.otf-Dateien gefunden.")
-        if (clips.isEmpty()) throw IOException("Im Clipart-Ordner wurden keine Bilder gefunden.")
+        var fonts = cachedList(ctx, client, "fonts", fontsUrl, FONT_EXT, force)
+        var clips = cachedList(ctx, client, "clips", clipUrl, IMG_EXT, force)
+        // Ist die gespeicherte Liste leer, wird der Server sofort neu durchsucht.
+        // So werden neu hochgeladene Dateien auch ohne Knopfdruck gefunden.
+        if (fonts.isEmpty() && !force) fonts = cachedList(ctx, client, "fonts", fontsUrl, FONT_EXT, true)
+        if (clips.isEmpty() && !force) clips = cachedList(ctx, client, "clips", clipUrl, IMG_EXT, true)
+        if (fonts.isEmpty()) throw IOException(
+            "Im Schriften-Ordner wurden keine .ttf/.otf-Dateien gefunden. Geprüfte Adresse: $fontsUrl"
+        )
+        if (clips.isEmpty()) throw IOException("Im Clipart-Ordner wurden keine Bilder gefunden. Geprüfte Adresse: $clipUrl")
 
         val rnd = if (reroll) Random(System.nanoTime()) else Random(today.toEpochDay())
         val weekday = WEEKDAYS[today.dayOfWeek.value - 1]
@@ -70,31 +76,53 @@ object WallpaperJob {
 
         // Schrift: erste der gewürfelten, die sich laden lässt (auch Symbol-Schriften sind erlaubt)
         Prefs.put(ctx, "status", "Lade Schrift …")
-        var typeface: Typeface? = null
-        var fontName = ""
         var lastError = ""
-        for (url in fonts.shuffled(rnd).take(12)) {
-            try {
-                val ext = url.substringAfterLast('.', "ttf").lowercase()
-                val f = File(work, "font_${System.nanoTime()}.$ext")
-                client.download(url, f)
-                typeface = Typeface.createFromFile(f)
-                fontName = nameOf(url)
-                break
-            } catch (e: Exception) {
-                lastError = "${nameOf(url)}: ${e.message ?: e.javaClass.simpleName}"
+
+        fun tryFonts(list: List<String>): Pair<Typeface, String>? {
+            for (url in list.shuffled(rnd).take(25)) {
+                try {
+                    val ext = url.substringAfterLast('.', "ttf").lowercase()
+                    val f = File(work, "font_${System.nanoTime()}.$ext")
+                    client.download(url, f)
+                    return Pair(Typeface.createFromFile(f), nameOf(url))
+                } catch (e: Exception) {
+                    lastError = "${e.message ?: e.javaClass.simpleName} – Adresse: $url"
+                }
             }
+            return null
         }
-        if (typeface == null) throw IOException("Keine Schrift ladbar. Letzter Grund: $lastError")
+
+        var picked = tryFonts(fonts)
+        if (picked == null && !force) {
+            // Dateien verschoben oder umbenannt: Liste wegwerfen und neu einlesen
+            Prefs.put(ctx, "status", "Schriftliste veraltet, lese den Server neu ein …")
+            fonts = cachedList(ctx, client, "fonts", fontsUrl, FONT_EXT, true)
+            picked = tryFonts(fonts)
+        }
+        val found = picked ?: throw IOException(
+            "Keine der ${minOf(fonts.size, 25)} getesteten Schriften ließ sich laden " +
+                "(${fonts.size} Schriften gefunden). Letzter Grund: $lastError"
+        )
+        val typeface = found.first
+        val fontName = found.second
 
         // Clipart: aus einer gemischten Warteliste. Jedes Bild kommt erst wieder dran,
         // wenn alle anderen einmal gezeigt wurden.
         Prefs.put(ctx, "status", "Lade Clipart …")
-        val clipUrlPick = nextClip(ctx, clips, rnd)
+        var clipUrlPick = nextClip(ctx, clips, rnd)
+        var clipFile = File(work, "clip.${clipUrlPick.substringAfterLast('.', "png").lowercase()}")
+        try {
+            client.download(clipUrlPick, clipFile)
+        } catch (e: NotFoundException) {
+            if (force) throw e
+            Prefs.put(ctx, "status", "Bildliste veraltet, lese den Server neu ein …")
+            clips = cachedList(ctx, client, "clips", clipUrl, IMG_EXT, true)
+            clipUrlPick = nextClip(ctx, clips, rnd)
+            clipFile = File(work, "clip.${clipUrlPick.substringAfterLast('.', "png").lowercase()}")
+            client.download(clipUrlPick, clipFile)
+        }
         val folder = clipUrlPick.substringBeforeLast('/')
         val remaining = queueFile(ctx).let { if (it.exists()) it.readLines().count { l -> l.isNotBlank() } else 0 }
-        val clipFile = File(work, "clip.${clipUrlPick.substringAfterLast('.', "png").lowercase()}")
-        client.download(clipUrlPick, clipFile)
         val clip = trim(loadBitmap(clipFile, clipUrlPick))
 
         // Farben von Fenster und Schrift kommen aus dem Clipart
@@ -132,11 +160,15 @@ object WallpaperJob {
         work.deleteRecursively()
         Prefs.putLong(ctx, "lastDay", today.toEpochDay())
         val stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("dd.MM. HH:mm"))
+        val listInfo = listOf(Prefs.get(ctx, "fontsInfo"), Prefs.get(ctx, "clipsInfo"))
+            .filter { it.isNotBlank() }
+            .joinToString(" | ")
         val trunc = if (Prefs.get(ctx, "clipsTrunc") == "1")
             " ACHTUNG: Die Ordnersuche wurde abgebrochen, es sind nicht alle Ordner erfasst." else ""
         return "Fertig ($stamp): $weekday, $dateStr – Schrift: $fontName, Clipart: ${nameOf(clipUrlPick)}" +
             " aus ${Uri.decode(folder.substringAfterLast('/'))}" +
-            " (${clips.size} Bilder, ${fonts.size} Schriften; noch $remaining Bilder bis zur Wiederholung)$trunc" +
+            " (${clips.size} Bilder, ${fonts.size} Schriften; noch $remaining Bilder bis zur Wiederholung)" +
+            (if (listInfo.isNotBlank()) " [Letzte Suche: $listInfo]" else "") + trunc +
             " (Bild ${bmp.width}×${bmp.height}, Zoom-Ausgleich $zoom, System wünschte vorher $wishBefore," +
             " jetzt ${wm.desiredMinimumWidth}×${wm.desiredMinimumHeight})"
     }
@@ -199,15 +231,31 @@ object WallpaperJob {
         val fresh = f.exists() && System.currentTimeMillis() - f.lastModified() < 30L * 24 * 3600 * 1000
         if (!refresh && fresh && cached.isNotEmpty()) return cached
 
-        Prefs.put(ctx, "status", "Durchsuche Ordner auf dem Server … (das dauert beim ersten Mal)")
+        Prefs.put(ctx, "status", "Durchsuche Ordner auf dem Server … (das dauert ein paar Minuten)")
         val list = try {
-            client.listRecursive(rootUrl, exts, 9000)
+            client.listRecursive(rootUrl, exts, 9000) { dirs, files ->
+                Prefs.put(ctx, "status", "Durchsuche Ordner … $dirs Ordner, $files Dateien gefunden")
+            }
         } catch (e: Exception) {
-            // Server nicht erreichbar oder zu langsam: lieber mit der alten Liste weitermachen
-            if (cached.isNotEmpty()) return cached else throw e
+            // Beim ausdrücklichen Neueinlesen soll der Fehler sichtbar sein
+            if (refresh || cached.isEmpty()) {
+                throw IOException("Ordnersuche fehlgeschlagen: ${e.message ?: e.javaClass.simpleName}")
+            }
+            return cached
         }
-        if (list.isEmpty() && cached.isNotEmpty()) return cached
+        if (list.isEmpty()) {
+            if (cached.isNotEmpty() && !refresh) return cached
+            throw IOException(
+                "Keine passenden Dateien gefunden in $rootUrl " +
+                    "(${client.lastDirs} Ordner durchsucht, ${client.lastFailedDirs} nicht lesbar)"
+            )
+        }
         Prefs.put(ctx, name + "Trunc", if (client.lastTruncated) "1" else "0")
+        Prefs.put(
+            ctx, name + "Info",
+            "${list.size} Dateien aus ${client.lastDirs} Ordnern" +
+                (if (client.lastFailedDirs > 0) ", ${client.lastFailedDirs} Ordner nicht lesbar (${client.lastDirError})" else "")
+        )
         f.writeText(list.joinToString("\n"))
         return list
     }

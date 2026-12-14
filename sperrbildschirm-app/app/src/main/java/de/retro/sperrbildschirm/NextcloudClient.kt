@@ -14,7 +14,10 @@ import java.util.concurrent.TimeUnit
 import javax.xml.parsers.DocumentBuilderFactory
 import org.xml.sax.InputSource
 
-/** Minimaler WebDAV-Client für Nextcloud: Ordner auflisten und Dateien laden. */
+/** Datei liegt nicht mehr unter dieser Adresse, die gespeicherte Liste ist veraltet. */
+class NotFoundException(message: String) : IOException(message)
+
+/** Minimaler WebDAV-Client: Ordner auflisten und Dateien laden. */
 class NextcloudClient(user: String, pass: String) {
 
     private val http = OkHttpClient.Builder()
@@ -34,6 +37,14 @@ class NextcloudClient(user: String, pass: String) {
 
     /** true, wenn die Suche abgebrochen wurde und nicht alle Ordner erfasst sind. */
     var lastTruncated: Boolean = false
+        private set
+
+    /** Zahl der Ordner, die beim letzten Lauf nicht gelesen werden konnten. */
+    var lastFailedDirs: Int = 0
+        private set
+
+    /** Grund des letzten nicht lesbaren Ordners. */
+    var lastDirError: String = ""
         private set
 
     /** Listet genau eine Ordnerebene auf und versucht es bei Zeitüberschreitung erneut. */
@@ -98,7 +109,14 @@ class NextcloudClient(user: String, pass: String) {
     }
 
     /** Durchsucht Unterordner (Breitensuche) und liefert alle Dateien mit passender Endung. */
-    fun listRecursive(rootUrl: String, extensions: Set<String>, maxRequests: Int = 300): List<String> {
+    fun listRecursive(
+        rootUrl: String,
+        extensions: Set<String>,
+        maxRequests: Int = 300,
+        onProgress: (dirs: Int, files: Int) -> Unit = { _, _ -> }
+    ): List<String> {
+        lastFailedDirs = 0
+        lastDirError = ""
         val files = ArrayList<String>()
         val queue = ArrayDeque<String>()
         val seen = HashSet<String>()
@@ -108,7 +126,16 @@ class NextcloudClient(user: String, pass: String) {
         while (queue.isNotEmpty() && requests < maxRequests) {
             val dir = queue.removeFirst()
             requests++
-            for (e in list(dir)) {
+            if (requests % 15 == 0) onProgress(requests, files.size)
+            val entries = try {
+                list(dir)
+            } catch (e: Exception) {
+                // Ein einzelner Ordner darf die ganze Suche nicht stoppen
+                lastFailedDirs++
+                lastDirError = "${e.message ?: e.javaClass.simpleName}"
+                continue
+            }
+            for (e in entries) {
                 if (e.isDir) {
                     val sub = if (e.url.endsWith("/")) e.url else e.url + "/"
                     if (seen.add(sub)) queue.add(sub)
@@ -126,6 +153,7 @@ class NextcloudClient(user: String, pass: String) {
     fun download(url: String, target: File) {
         val req = Request.Builder().url(url).header("Authorization", auth).build()
         http.newCall(req).execute().use { resp ->
+            if (resp.code == 404) throw NotFoundException("Code 404 bei $url")
             if (!resp.isSuccessful) throw IOException("Download fehlgeschlagen (Code ${resp.code})")
             val body = resp.body ?: throw IOException("Leere Antwort beim Download")
             body.byteStream().use { input ->
