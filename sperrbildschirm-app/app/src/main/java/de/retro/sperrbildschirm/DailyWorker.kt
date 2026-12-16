@@ -11,6 +11,14 @@ class DailyWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val force = inputData.getBoolean("force", false)
         val reroll = inputData.getBoolean("reroll", false)
+        if (inputData.getBoolean("reapply", false)) {
+            return@withContext try {
+                Prefs.put(applicationContext, "status", WallpaperJob.reapply(applicationContext))
+                Result.success()
+            } catch (e: Exception) {
+                Result.failure()
+            }
+        }
         try {
             val msg = WallpaperJob.run(applicationContext, force, reroll)
             Prefs.put(applicationContext, "status", msg)

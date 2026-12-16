@@ -147,15 +147,18 @@ object WallpaperJob {
         val bmp = PaintRenderer(w, h, view, 0.285f, theme).render(fontName.substringBeforeLast('.'), nameOf(clipUrlPick).substringBeforeLast('.'), typeface, clip, backdrop)
 
         // Das ganze Bild soll sichtbar sein: Ausschnitt ausdrücklich auf das komplette Bild setzen
+        // Bild sichern, damit es ohne Server erneut gesetzt werden kann
+        try {
+            File(ctx.filesDir, "last.png").outputStream().use { out ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+        } catch (e: Exception) {
+            // ohne Sicherung geht es auch, dann nur kein erneutes Setzen
+        }
+
         val wm = WallpaperManager.getInstance(ctx)
         val wishBefore = "${wm.desiredMinimumWidth}×${wm.desiredMinimumHeight}"
-        try {
-            // sagt dem System: das Hintergrundbild hat genau Bildschirmgröße, bitte nicht aufzoomen
-            wm.suggestDesiredDimensions(bmp.width, bmp.height)
-        } catch (e: Exception) {
-            // ohne diese Angabe geht es trotzdem weiter
-        }
-        wm.setBitmap(bmp, Rect(0, 0, bmp.width, bmp.height), true, WallpaperManager.FLAG_LOCK)
+        applyWallpaper(ctx, bmp)
 
         work.deleteRecursively()
         Prefs.putLong(ctx, "lastDay", today.toEpochDay())
@@ -188,6 +191,55 @@ object WallpaperJob {
         }
         val dm = Resources.getSystem().displayMetrics
         return Pair(minOf(dm.widthPixels, dm.heightPixels), maxOf(dm.widthPixels, dm.heightPixels))
+    }
+
+    /** Setzt das Bild als Sperrbildschirm, auf Wunsch auch als Startbildschirm. */
+    private fun applyWallpaper(ctx: Context, bmp: Bitmap) {
+        val wm = WallpaperManager.getInstance(ctx)
+        try {
+            // Nur melden, wenn die Größe abweicht. Der Aufruf kann das System dazu bringen,
+            // die Hintergrundbilder neu zu laden, und das soll nicht bei jedem Lauf passieren.
+            if (wm.desiredMinimumWidth != bmp.width || wm.desiredMinimumHeight != bmp.height) {
+                wm.suggestDesiredDimensions(bmp.width, bmp.height)
+            }
+        } catch (e: Exception) {
+            // ohne diese Angabe geht es trotzdem weiter
+        }
+        var flags = WallpaperManager.FLAG_LOCK
+        if (Prefs.get(ctx, "alsoHome") == "1") flags = flags or WallpaperManager.FLAG_SYSTEM
+        wm.setBitmap(bmp, Rect(0, 0, bmp.width, bmp.height), true, flags)
+        // Kennnummer merken: daran erkennt die App später, ob das System das Bild ersetzt hat
+        try {
+            Prefs.putLong(ctx, "wpId", wm.getWallpaperId(WallpaperManager.FLAG_LOCK).toLong())
+        } catch (e: Exception) {
+            Prefs.putLong(ctx, "wpId", 0L)
+        }
+    }
+
+    /**
+     * Setzt das zuletzt gezeichnete Bild noch einmal, ohne Server und ohne neues Würfeln.
+     * Nötig, weil Android den Sperrbildschirm manchmal auf den Standard zurücksetzt.
+     */
+    fun reapply(ctx: Context): String {
+        val old = Prefs.get(ctx, "status").substringBefore(" [erneut gesetzt")
+        val f = File(ctx.filesDir, "last.png")
+        if (!f.exists()) return old
+
+        // Erst prüfen, ob das Bild überhaupt noch hängt. Das kostet so gut wie nichts.
+        val saved = Prefs.getLong(ctx, "wpId")
+        if (saved != 0L) {
+            try {
+                val now = WallpaperManager.getInstance(ctx).getWallpaperId(WallpaperManager.FLAG_LOCK).toLong()
+                if (now == saved) return old
+            } catch (e: Exception) {
+                // Kennnummer nicht lesbar: im Zweifel neu setzen
+            }
+        }
+
+        val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return old
+        applyWallpaper(ctx, bmp)
+        val stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("dd.MM. HH:mm"))
+        return "$old [vom System entfernt, erneut gesetzt $stamp]"
     }
 
     private fun queueFile(ctx: Context): File = File(ctx.filesDir, "queue.txt")

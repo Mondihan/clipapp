@@ -66,6 +66,9 @@ class MainActivity : Activity() {
 
         addField(root, "zoom", "Zoom-Ausgleich (1.10 = Standard, 1.00 = aus)", "1.10", false)
         fields["zoom"]?.let { if (it.text.isBlank()) it.setText("1.10") }
+        addField(root, "alsoHome", "Auch Startbildschirm setzen (1 = ja, 0 = nein)", "0", false)
+        addField(root, "runTime", "Uhrzeit für das neue Bild (hh:mm)", "06:40", false)
+        fields["runTime"]?.let { if (it.text.isBlank()) it.setText("06:40") }
 
         root.addView(Button(this).apply {
             text = "Speichern und täglich aktivieren"
@@ -102,9 +105,14 @@ class MainActivity : Activity() {
 
         if (Prefs.get(this, "fontsUrl").isNotBlank() && Prefs.get(this, "pass").isNotBlank()) {
             DailyAlarm.schedule(this)
+            DailyAlarm.scheduleReapply(this)
             schedulePeriodicKeep()
+            scheduleReapplyCycle()
             if (Prefs.getLong(this, "lastDay") != java.time.LocalDate.now().toEpochDay()) {
                 DailyAlarm.enqueueRun(this)
+            } else {
+                // Android hat den Sperrbildschirm vielleicht zurückgesetzt: Bild erneut anlegen
+                DailyAlarm.enqueueReapply(this)
             }
         }
 
@@ -138,9 +146,13 @@ class MainActivity : Activity() {
         fields["user"]?.let { Prefs.put(this, "user", it.text.toString().trim()) }
         fields["pass"]?.let { Prefs.put(this, "pass", it.text.toString().trim()) }
         fields["zoom"]?.let { Prefs.put(this, "zoom", it.text.toString().trim()) }
+        fields["alsoHome"]?.let { Prefs.put(this, "alsoHome", it.text.toString().trim()) }
+        fields["runTime"]?.let { Prefs.put(this, "runTime", it.text.toString().trim()) }
         Prefs.putLong(this, "lastDay", 0L)
         schedulePeriodic()
         DailyAlarm.schedule(this)
+        DailyAlarm.scheduleReapply(this)
+        scheduleReapplyCycle()
         enqueueNow(force = true, reroll = false)
     }
 
@@ -156,7 +168,9 @@ class MainActivity : Activity() {
     /** Einmal täglich, erster Lauf kurz nach Mitternacht. */
     private fun schedulePeriodic() {
         val now = LocalDateTime.now()
-        val next = now.toLocalDate().plusDays(1).atTime(0, 10)
+        val (h, min) = DailyAlarm.runTime(this)
+        var next = now.toLocalDate().atTime(h, min)
+        if (!next.isAfter(now.plusMinutes(5))) next = next.plusDays(1)
         val delayMin = Duration.between(now, next).toMinutes()
         val req = PeriodicWorkRequestBuilder<DailyWorker>(24, TimeUnit.HOURS)
             .setInitialDelay(delayMin, TimeUnit.MINUTES)
@@ -165,15 +179,26 @@ class MainActivity : Activity() {
         WorkManager.getInstance(this).enqueueUniquePeriodicWork("daily", ExistingPeriodicWorkPolicy.UPDATE, req)
     }
 
+    /** Prüft stündlich, ob das Bild noch hängt, und setzt es sonst erneut. */
+    private fun scheduleReapplyCycle() {
+        val req = PeriodicWorkRequestBuilder<DailyWorker>(1, TimeUnit.HOURS)
+            .setInputData(Data.Builder().putBoolean("reapply", true).build())
+            .build()
+        WorkManager.getInstance(this)
+            .enqueueUniquePeriodicWork("reapply-cycle", ExistingPeriodicWorkPolicy.UPDATE, req)
+    }
+
     private fun schedulePeriodicKeep() {
         val now = LocalDateTime.now()
-        val next = now.toLocalDate().plusDays(1).atTime(0, 10)
+        val (h, min) = DailyAlarm.runTime(this)
+        var next = now.toLocalDate().atTime(h, min)
+        if (!next.isAfter(now.plusMinutes(5))) next = next.plusDays(1)
         val delayMin = Duration.between(now, next).toMinutes()
         val req = PeriodicWorkRequestBuilder<DailyWorker>(24, TimeUnit.HOURS)
             .setInitialDelay(delayMin, TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
-        WorkManager.getInstance(this).enqueueUniquePeriodicWork("daily", ExistingPeriodicWorkPolicy.KEEP, req)
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork("daily", ExistingPeriodicWorkPolicy.UPDATE, req)
     }
 
     override fun onResume() {
