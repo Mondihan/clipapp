@@ -17,6 +17,9 @@ import org.xml.sax.InputSource
 /** Datei liegt nicht mehr unter dieser Adresse, die gespeicherte Liste ist veraltet. */
 class NotFoundException(message: String) : IOException(message)
 
+/** Vorübergehendes Problem, etwa wenn der Server wegen zu vieler Anfragen bremst. */
+class RetriableException(message: String) : IOException(message)
+
 /** Minimaler WebDAV-Client: Ordner auflisten und Dateien laden. */
 class NextcloudClient(user: String, pass: String) {
 
@@ -55,12 +58,12 @@ class NextcloudClient(user: String, pass: String) {
                 return listOnce(folderUrl)
             } catch (e: IOException) {
                 val msg = e.message ?: ""
-                val retriable = e is java.net.SocketTimeoutException ||
+                val retriable = e is RetriableException || e is java.net.SocketTimeoutException ||
                     msg.contains("timeout", true) || msg.contains("reset", true)
                 if (!retriable || attempt == 3) throw e
                 last = e
                 try {
-                    Thread.sleep(1500L * attempt)
+                    Thread.sleep(2500L * attempt)
                 } catch (ie: InterruptedException) {
                     throw e
                 }
@@ -81,6 +84,9 @@ class NextcloudClient(user: String, pass: String) {
         http.newCall(req).execute().use { resp ->
             if (resp.code == 401) throw IOException("Anmeldung abgelehnt (401). Benutzername oder App-Passwort prüfen.")
             if (resp.code == 404) throw IOException("Ordner nicht gefunden (404): $folderUrl")
+            if (resp.code == 429 || resp.code >= 500) {
+                throw RetriableException("Server bremst oder streikt gerade (Code ${resp.code})")
+            }
             if (resp.code != 207) throw IOException("Server antwortet mit Code ${resp.code}")
             val xml = resp.body?.string() ?: throw IOException("Leere Antwort vom Server")
             return parse(xml, folderUrl)
@@ -130,9 +136,10 @@ class NextcloudClient(user: String, pass: String) {
             val entries = try {
                 list(dir)
             } catch (e: Exception) {
-                // Ein einzelner Ordner darf die ganze Suche nicht stoppen
                 lastFailedDirs++
                 lastDirError = "${e.message ?: e.javaClass.simpleName}"
+                // Der Startordner muss lesbar sein, sonst stimmt etwas Grundsätzliches nicht
+                if (requests == 1) throw e
                 continue
             }
             for (e in entries) {

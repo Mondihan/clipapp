@@ -55,12 +55,14 @@ object WallpaperJob {
         val client = NextcloudClient(user, pass)
         // Die Dateiliste wird nur beim Speichern neu geholt. Beim Würfeln und beim
         // Tageslauf reicht die gespeicherte Liste, das Durchsuchen dauert sonst zu lange.
-        var fonts = cachedList(ctx, client, "fonts", fontsUrl, FONT_EXT, force)
-        var clips = cachedList(ctx, client, "clips", clipUrl, IMG_EXT, force)
+        var (fonts, clips) = loadLists(ctx, client, fontsUrl, clipUrl, force)
         // Ist die gespeicherte Liste leer, wird der Server sofort neu durchsucht.
         // So werden neu hochgeladene Dateien auch ohne Knopfdruck gefunden.
-        if (fonts.isEmpty() && !force) fonts = cachedList(ctx, client, "fonts", fontsUrl, FONT_EXT, true)
-        if (clips.isEmpty() && !force) clips = cachedList(ctx, client, "clips", clipUrl, IMG_EXT, true)
+        if ((fonts.isEmpty() || clips.isEmpty()) && !force) {
+            val both = loadLists(ctx, client, fontsUrl, clipUrl, true)
+            fonts = both.first
+            clips = both.second
+        }
         if (fonts.isEmpty()) throw IOException(
             "Im Schriften-Ordner wurden keine .ttf/.otf-Dateien gefunden. Geprüfte Adresse: $fontsUrl"
         )
@@ -96,7 +98,7 @@ object WallpaperJob {
         if (picked == null && !force) {
             // Dateien verschoben oder umbenannt: Liste wegwerfen und neu einlesen
             Prefs.put(ctx, "status", "Schriftliste veraltet, lese den Server neu ein …")
-            fonts = cachedList(ctx, client, "fonts", fontsUrl, FONT_EXT, true)
+            fonts = loadLists(ctx, client, fontsUrl, clipUrl, true).first
             picked = tryFonts(fonts)
         }
         val found = picked ?: throw IOException(
@@ -116,7 +118,7 @@ object WallpaperJob {
         } catch (e: NotFoundException) {
             if (force) throw e
             Prefs.put(ctx, "status", "Bildliste veraltet, lese den Server neu ein …")
-            clips = cachedList(ctx, client, "clips", clipUrl, IMG_EXT, true)
+            clips = loadLists(ctx, client, fontsUrl, clipUrl, true).second
             clipUrlPick = nextClip(ctx, clips, rnd)
             clipFile = File(work, "clip.${clipUrlPick.substringAfterLast('.', "png").lowercase()}")
             client.download(clipUrlPick, clipFile)
@@ -274,6 +276,65 @@ object WallpaperJob {
 
     private fun nameOf(url: String): String = Uri.decode(url.substringAfterLast('/'))
 
+    /**
+     * Holt beide Listen. Zeigen beide Felder auf denselben Ordner, wird der Server
+     * nur einmal durchsucht und das Ergebnis nach Dateiendung aufgeteilt.
+     */
+    private fun loadLists(
+        ctx: Context, client: NextcloudClient,
+        fontsUrl: String, clipUrl: String, refresh: Boolean
+    ): Pair<List<String>, List<String>> {
+        if (fontsUrl != clipUrl) {
+            return Pair(
+                cachedList(ctx, client, "fonts", fontsUrl, FONT_EXT, refresh),
+                cachedList(ctx, client, "clips", clipUrl, IMG_EXT, refresh)
+            )
+        }
+
+        val ff = File(ctx.filesDir, "fonts.txt")
+        val cf = File(ctx.filesDir, "clips.txt")
+        val oldFonts = if (ff.exists()) ff.readLines().filter { it.isNotBlank() } else emptyList()
+        val oldClips = if (cf.exists()) cf.readLines().filter { it.isNotBlank() } else emptyList()
+        val age = System.currentTimeMillis() - minOf(
+            if (ff.exists()) ff.lastModified() else 0L,
+            if (cf.exists()) cf.lastModified() else 0L
+        )
+        if (!refresh && oldFonts.isNotEmpty() && oldClips.isNotEmpty() && age < 30L * 24 * 3600 * 1000) {
+            return Pair(oldFonts, oldClips)
+        }
+
+        Prefs.put(ctx, "status", "Durchsuche Ordner auf dem Server … (das dauert ein paar Minuten)")
+        val all = try {
+            client.listRecursive(fontsUrl, FONT_EXT + IMG_EXT, 9000) { dirs, files ->
+                Prefs.put(ctx, "status", "Durchsuche Ordner … $dirs Ordner, $files Dateien gefunden")
+            }
+        } catch (e: Exception) {
+            if (!refresh && oldFonts.isNotEmpty() && oldClips.isNotEmpty()) return Pair(oldFonts, oldClips)
+            throw IOException("Ordnersuche fehlgeschlagen: ${e.message ?: e.javaClass.simpleName}")
+        }
+
+        val fonts = all.filter { FONT_EXT.contains(it.substringAfterLast('.', "").lowercase()) }
+        val clips = all.filter { IMG_EXT.contains(it.substringAfterLast('.', "").lowercase()) }
+        if (fonts.isEmpty() && clips.isEmpty()) {
+            if (!refresh && oldFonts.isNotEmpty() && oldClips.isNotEmpty()) return Pair(oldFonts, oldClips)
+            throw IOException(
+                "Keine passenden Dateien gefunden in $fontsUrl " +
+                    "(${client.lastDirs} Ordner durchsucht, ${client.lastFailedDirs} nicht lesbar" +
+                    (if (client.lastDirError.isNotBlank()) ", Grund: ${client.lastDirError}" else "") + ")"
+            )
+        }
+        if (fonts.isNotEmpty()) ff.writeText(fonts.joinToString("\n"))
+        if (clips.isNotEmpty()) cf.writeText(clips.joinToString("\n"))
+        Prefs.put(ctx, "clipsTrunc", if (client.lastTruncated) "1" else "0")
+        Prefs.put(
+            ctx, "clipsInfo",
+            "${fonts.size} Schriften und ${clips.size} Bilder aus ${client.lastDirs} Ordnern" +
+                (if (client.lastFailedDirs > 0) ", ${client.lastFailedDirs} Ordner nicht lesbar (${client.lastDirError})" else "")
+        )
+        Prefs.put(ctx, "fontsInfo", "")
+        return Pair(if (fonts.isNotEmpty()) fonts else oldFonts, if (clips.isNotEmpty()) clips else oldClips)
+    }
+
     private fun cachedList(
         ctx: Context, client: NextcloudClient, name: String,
         rootUrl: String, exts: Set<String>, refresh: Boolean
@@ -299,7 +360,8 @@ object WallpaperJob {
             if (cached.isNotEmpty() && !refresh) return cached
             throw IOException(
                 "Keine passenden Dateien gefunden in $rootUrl " +
-                    "(${client.lastDirs} Ordner durchsucht, ${client.lastFailedDirs} nicht lesbar)"
+                    "(${client.lastDirs} Ordner durchsucht, ${client.lastFailedDirs} nicht lesbar" +
+                    (if (client.lastDirError.isNotBlank()) ", Grund: ${client.lastDirError}" else "") + ")"
             )
         }
         Prefs.put(ctx, name + "Trunc", if (client.lastTruncated) "1" else "0")
